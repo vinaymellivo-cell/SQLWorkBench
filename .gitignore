@@ -1,0 +1,17 @@
+# Visual Studio & IDE files
+.vs/
+*.user
+*.suo
+
+# .NET build artifacts
+bin/
+obj/
+
+# Local secrets and generated schema snapshots
+appsettings.Local.json
+**/appsettings.Local.json
+server_schema*.json
+**/server_schema*.json
+
+# Logs
+*.log

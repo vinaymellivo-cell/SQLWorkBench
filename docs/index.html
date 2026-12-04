@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MySQL Schema &amp; Data Engine — Product Documentation</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-2: #192234;
+      --border: #27324a;
+      --text: #e6edf7;
+      --muted: #9aa7bd;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.14);
+      --code-bg: #080c14;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f6f8fc;
+      --surface: #ffffff;
+      --surface-2: #f0f4fa;
+      --border: #d8e1ee;
+      --text: #141b29;
+      --muted: #526077;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.10);
+      --amber: #b45309;
+      --amber-soft: rgba(180, 83, 9, 0.10);
+      --purple: #6d28d9;
+      --purple-soft: rgba(109, 40, 217, 0.10);
+      --code-bg: #0f172a;
+      --shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      font-size: 15px;
+    }
+
+    /* Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .brand-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--border);
+    }
+    .topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      max-width: 520px;
+      justify-content: flex-end;
+    }
+    .search-input {
+      width: 100%;
+      max-width: 340px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+    .btn {
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent); }
+
+    /* Layout */
+    .layout {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 270px 1fr;
+      gap: 28px;
+      padding: 24px;
+    }
+    .sidebar {
+      position: sticky;
+      top: 76px;
+      align-self: start;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .nav-group { margin-bottom: 16px; }
+    .nav-group:last-child { margin-bottom: 0; }
+    .nav-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 700;
+      padding: 4px 8px;
+      margin-bottom: 4px;
+    }
+    .nav-link {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-link:hover, .nav-link.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    main { min-width: 0; }
+
+    /* Hero & Overview */
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+    .hero p { margin: 0 0 18px; color: var(--muted); max-width: 820px; }
+
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    .pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .arch-flow {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .arch-node {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .arch-node strong { display: block; font-size: 13px; color: var(--accent); margin-bottom: 4px; }
+    .arch-node span { font-size: 12px; color: var(--muted); display: block; }
+
+    .section-heading {
+      margin: 34px 0 14px;
+      font-size: 20px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      letter-spacing: -0.01em;
+    }
+
+    /* Feature Card */
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 18px;
+      scroll-margin-top: 80px;
+    }
+    .feature-card.hidden { display: none; }
+    .feature-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .feature-header h3 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.01em;
+    }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .tag-config { background: var(--purple-soft); color: var(--purple); }
+    .tag-schema { background: var(--accent-soft); color: var(--accent); }
+    .tag-read { background: var(--green-soft); color: var(--green); }
+    .tag-write { background: var(--amber-soft); color: var(--amber); }
+
+    .sub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .sub-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .sub-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+      color: var(--accent);
+    }
+    .sub-box p { margin: 0; font-size: 14px; color: var(--text); }
+
+    .code-block-wrap {
+      margin-top: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .copy-btn {
+      padding: 3px 9px;
+      font-size: 11px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      background: var(--code-bg);
+      color: #e2e8f0;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+    }
+    .ph { color: #fbbf24; font-weight: 600; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      margin-bottom: 20px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-2);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .empty-state {
+      display: none;
+      padding: 28px;
+      text-align: center;
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      color: var(--muted);
+      margin-top: 12px;
+    }
+
+    footer {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 16px 24px 36px;
+      color: var(--muted);
+      font-size: 13px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; max-height: none; }
+      .sub-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>MySQL Schema &amp; Data Engine</span>
+      <span class="brand-badge">.NET 10 · ConsoleApp1</span>
+    </div>
+    <div class="topbar-controls">
+      <input id="search" class="search-input" type="search" placeholder="Search features, flags, JSON keys..." aria-label="Search documentation" />
+      <button id="theme-toggle" class="btn" type="button">Light Mode</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="nav-group">
+        <div class="nav-title">Overview</div>
+        <a class="nav-link" href="#overview">Product Overview</a>
+        <a class="nav-link" href="#architecture">Engine Architecture</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Configuration &amp; Caching</div>
+        <a class="nav-link" href="#fn-config">Configuration &amp; Connections</a>
+        <a class="nav-link" href="#fn-cache">Metadata Caching Modes</a>
+        <a class="nav-link" href="#fn-guardrails">Policy Guardrails &amp; DryRun</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Schema Inspection &amp; Refresh</div>
+        <a class="nav-link" href="#fn-server-refresh">Server-Level Inspect / Refresh</a>
+        <a class="nav-link" href="#fn-db-refresh">Database-Level Inspect / Refresh</a>
+        <a class="nav-link" href="#fn-table-refresh">Table-Level Inspect / Refresh</a>
+        <a class="nav-link" href="#fn-column-refresh">Column-Level Inspect / Refresh</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Data Operations (CRUD)</div>
+        <a class="nav-link" href="#fn-select">Dynamic Select (Query)</a>
+        <a class="nav-link" href="#fn-insert">Schema-Validated Insert</a>
+        <a class="nav-link" href="#fn-update">Schema-Validated Update</a>
+        <a class="nav-link" href="#fn-delete">Schema-Validated Delete</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Automation &amp; Reference</div>
+        <a class="nav-link" href="#fn-request-file">Single JSON Request (--request)</a>
+        <a class="nav-link" href="#fn-batch">Transactional Batch (--batch)</a>
+        <a class="nav-link" href="#reference">Quick Reference Tables</a>
+      </div>
+    </aside>
+
+    <main>
+      <!-- Overview -->
+      <section id="overview" class="hero">
+        <h1>Configurable MySQL Schema &amp; Data Engine</h1>
+        <p>
+          A parameter-driven .NET 10 console engine for MySQL. Pass a target database, table, column, and operation via CLI flags or JSON job files to inspect schema drift, cache table metadata, preview parameterized SQL with <code>--dry-run</code>, or execute validated CRUD and transactional batches — without writing per-table boilerplate code.
+        </p>
+        <div class="pill-row">
+          <span class="pill">Scoped Schema Diffing (Server / DB / Table / Column)</span>
+          <span class="pill">Metadata-Validated CRUD</span>
+          <span class="pill">JSON Single &amp; Batch Jobs</span>
+          <span class="pill">DryRun SQL Preview</span>
+          <span class="pill">Atomic Transactions</span>
+          <span class="pill">Text &amp; JSON Output</span>
+        </div>
+
+        <div id="architecture" class="arch-flow">
+          <div class="arch-node">
+            <strong>1. Input Adapter</strong>
+            <span><code>CliRequestParser</code> parses CLI arguments or loads <code>--request</code> / <code>--batch</code> JSON files into <code>EngineRequest</code>.</span>
+          </div>
+          <div class="arch-node">
+            <strong>2. Configuration &amp; Policy</strong>
+            <span><code>EngineConfigLoader</code> merges <code>appsettings.json</code>, <code>appsettings.Local.json</code>, and <code>CONSOLEAPP_CONNECTION_STRING</code>.</span>
+          </div>
+          <div class="arch-node">
+            <strong>3. Metadata Provider</strong>
+            <span><code>CachedSchemaMetadataProvider</code> resolves <code>TableSchema</code> via memory cache, snapshots, or live MySQL.</span>
+          </div>
+          <div class="arch-node">
+            <strong>4. Engine &amp; Handlers</strong>
+            <span><code>DatabaseEngine</code> enforces DB/write guardrails and routes to <code>Inspect</code>, <code>Refresh</code>, <code>Select</code>, <code>Insert</code>, <code>Update</code>, or <code>Delete</code>.</span>
+          </div>
+          <div class="arch-node">
+            <strong>5. Output Formatter</strong>
+            <span><code>EngineResultFormatter</code> prints human-readable tables/diffs (<code>Text</code>) or machine-readable <code>Json</code>.</span>
+          </div>
+        </div>
+      </section>
+
+      <div id="empty-state" class="empty-state">No functionalities matched your search filter.</div>
+
+      <!-- Configuration & Caching -->
+      <h2 class="section-heading">Configuration, Caching &amp; Guardrails</h2>
+
+      <article id="fn-config" class="feature-card" data-search="config appsettings connection string environment variable CONSOLEAPP_CONNECTION_STRING">
+        <div class="feature-header">
+          <h3>Configuration &amp; Connection Resolution</h3>
+          <span class="tag tag-config">EngineConfig · EngineConfigLoader</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Loads connection strings, snapshot paths, cache behavior, and safety policies from JSON configuration files with local overrides and environment variable support.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Eliminates hardcoded passwords and environment-specific settings in source code, allowing the same binary to target local, staging, or production MySQL servers safely.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># appsettings.Local.json (or appsettings.json)
+{
+  "DefaultConnection": "<span class="ph">&lt;connection_profile_name&gt;</span>",
+  "Connections": {
+    "<span class="ph">&lt;connection_profile_name&gt;</span>": "server=<span class="ph">&lt;host&gt;</span>;user=<span class="ph">&lt;username&gt;</span>;password=<span class="ph">&lt;password&gt;</span>;database=<span class="ph">&lt;default_db&gt;</span>"
+  },
+  "SnapshotDirectory": "<span class="ph">&lt;directory_path&gt;</span>",
+  "SnapshotFileName": "<span class="ph">&lt;server_snapshot_filename.json&gt;</span>",
+  "MetadataCacheMode": "<span class="ph">&lt;MemoryCache|SnapshotThenLive|LiveOnly&gt;</span>",
+  "AllowedDatabases": ["<span class="ph">&lt;optional_allowed_db&gt;</span>"],
+  "BlockedDatabases": ["<span class="ph">&lt;blocked_db&gt;</span>"],
+  "AllowWriteOperations": <span class="ph">&lt;true|false&gt;</span>,
+  "DefaultSelectLimit": <span class="ph">&lt;integer_or_null&gt;</span>
+}
+
+# CLI selection
+ConsoleApp1 --config <span class="ph">&lt;path_to_config.json&gt;</span> --connection <span class="ph">&lt;connection_profile_name&gt;</span></pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># PowerShell environment variable + named config override
+$env:CONSOLEAPP_CONNECTION_STRING="server=localhost;user=root;password=vinay;database=sakila"
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --db sakila --table actor</pre>
+        </div>
+      </article>
+
+      <article id="fn-cache" class="feature-card" data-search="cache MetadataCacheMode MemoryCache SnapshotThenLive LiveOnly">
+        <div class="feature-header">
+          <h3>Metadata Caching Modes</h3>
+          <span class="tag tag-config">CachedSchemaMetadataProvider</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Controls how table and database schemas are fetched during CRUD and engine operations: cached in RAM (<code>MemoryCache</code>), loaded from snapshot JSON files first (<code>SnapshotThenLive</code>), or always queried from MySQL (<code>LiveOnly</code>).</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Running repeated queries or batch inserts shouldn't re-query <code>INFORMATION_SCHEMA</code> on every call. Caching speeds up execution while letting you choose between offline snapshot speed and live accuracy.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># In appsettings.json or custom config JSON
+{
+  "MetadataCacheMode": "<span class="ph">&lt;MemoryCache | SnapshotThenLive | LiveOnly&gt;</span>",
+  "SnapshotDirectory": "<span class="ph">&lt;snapshot_folder&gt;</span>",
+  "SnapshotFileName": "<span class="ph">&lt;server_snapshot_file.json&gt;</span>"
+}</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>{
+  "MetadataCacheMode": "SnapshotThenLive",
+  "SnapshotDirectory": ".",
+  "SnapshotFileName": "server_schema.json"
+}</pre>
+        </div>
+      </article>
+
+      <article id="fn-guardrails" class="feature-card" data-search="dry-run dryrun policy guardrails AllowWriteOperations AllowedDatabases BlockedDatabases DefaultSelectLimit">
+        <div class="feature-header">
+          <h3>Policy Guardrails &amp; DryRun SQL Preview</h3>
+          <span class="tag tag-config">DatabaseEngine · --dry-run</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Blocks writes by default (<code>AllowWriteOperations: false</code>), restricts target databases via <code>AllowedDatabases</code> / <code>BlockedDatabases</code>, caps unbounded reads with <code>DefaultSelectLimit</code>, and lets <code>--dry-run</code> generate parameterized SQL without touching data or snapshots.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>A generic engine that accepts dynamic table names and filters needs strong safety rails so accidental writes, full-table scans, or system-database mutations cannot happen unintentionally.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 --op <span class="ph">&lt;Select|Insert|Update|Delete|Refresh&gt;</span> --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> [operation flags] --dry-run [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># Windows cmd.exe (escape inner quotes with \"):
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op delete --db sakila --table actor --criteria "{\"actor_id\":999}" --dry-run
+
+# Windows PowerShell 5.1:
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op delete --db sakila --table actor --criteria '{\"actor_id\":999}' --dry-run
+
+# Output:
+# [DryRun] Delete
+# SQL: DELETE FROM `actor` WHERE `actor_id` = @filter0
+# Params: {"@filter0":999}</pre>
+        </div>
+      </article>
+
+      <!-- Schema Inspection & Refresh -->
+      <h2 class="section-heading">Schema Inspection &amp; Scoped Refresh</h2>
+
+      <article id="fn-server-refresh" class="feature-card" data-search="server inspect refresh schema inventory include-system">
+        <div class="feature-header">
+          <h3>Server-Level Inspect / Refresh</h3>
+          <span class="tag tag-schema">Scope: Entire Server</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Captures all non-system databases (or all databases with <code>--include-system</code>) from the MySQL server—including tables, columns, keys, indexes, constraints, and views. In <code>Refresh</code> mode, compares against <code>server_schema.json</code>, prints diffs, and updates the baseline.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Provides a full server inventory and detects schema drift across every database in one pass.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 [--op <span class="ph">&lt;Refresh|Inspect&gt;</span>] [--connection <span class="ph">&lt;connection_name&gt;</span>] [--include-system] [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op refresh
+# Captures all user DBs, compares against server_schema.json, prints changes, and saves server_schema.json</pre>
+        </div>
+      </article>
+
+      <article id="fn-db-refresh" class="feature-card" data-search="database inspect refresh --db schema">
+        <div class="feature-header">
+          <h3>Database-Level Inspect / Refresh</h3>
+          <span class="tag tag-schema">Scope: Single Database</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Queries only the specified database in <code>INFORMATION_SCHEMA</code> (all its tables, views, columns, indexes, and constraints) without scanning other databases. <code>Refresh</code> compares and saves <code>&lt;db&gt;_schema.json</code>.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>When you only care about changes inside one database, scanning unrelated databases wastes time and produces noisy diffs.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 [--op <span class="ph">&lt;Refresh|Inspect&gt;</span>] --db <span class="ph">&lt;database_name&gt;</span> [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --db sakila
+# Inspects only sakila and saves/diffs sakila_schema.json</pre>
+        </div>
+      </article>
+
+      <article id="fn-table-refresh" class="feature-card" data-search="table inspect refresh --db --table schema">
+        <div class="feature-header">
+          <h3>Table-Level Inspect / Refresh</h3>
+          <span class="tag tag-schema">Scope: Single Table</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Queries only <code>TABLE_SCHEMA = @databaseName AND TABLE_NAME = @tableName</code> to capture that table's columns, primary/foreign keys, indexes, and constraints. <code>Refresh</code> diffs against <code>&lt;db&gt;.&lt;table&gt;_schema.json</code> and invalidates that table in cache.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Lets you check whether a specific table changed without querying other databases or other tables in the same database, while keeping snapshot filenames scoped by database to avoid collisions.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 [--op <span class="ph">&lt;Refresh|Inspect&gt;</span>] --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --db sakila --table actor
+# Inspects only sakila.actor and saves/diffs sakila.actor_schema.json</pre>
+        </div>
+      </article>
+
+      <article id="fn-column-refresh" class="feature-card" data-search="column inspect refresh --column">
+        <div class="feature-header">
+          <h3>Column-Level Inspect / Refresh</h3>
+          <span class="tag tag-schema">Scope: Single Column</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Extracts metadata for one column within a target table (type, length, precision, scale, nullability, default, PK/FK/unique/identity/computed flags, collation, comment) and diffs/saves <code>&lt;db&gt;.&lt;table&gt;.&lt;column&gt;_schema.json</code>.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Enables targeted monitoring on critical columns (for example, checking if a length, nullability, or default changed) without diffing an entire table.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 [--op <span class="ph">&lt;Refresh|Inspect&gt;</span>] --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> --column <span class="ph">&lt;column_name&gt;</span> [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --db sakila --table actor --column first_name
+# Inspects sakila.actor.first_name and saves/diffs sakila.actor.first_name_schema.json</pre>
+        </div>
+      </article>
+
+      <!-- Data Operations -->
+      <h2 class="section-heading">Dynamic Data Operations (CRUD)</h2>
+
+      <article id="fn-select" class="feature-card" data-search="select query read columns filters criteria order-by limit offset">
+        <div class="feature-header">
+          <h3>Dynamic Select (Query)</h3>
+          <span class="tag tag-read">Operation: Select</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Reads rows from any base table with validated column projection, rich filter operators (<code>Eq</code>, <code>Neq</code>, <code>Gt</code>, <code>Gte</code>, <code>Lt</code>, <code>Lte</code>, <code>Like</code>, <code>In</code>, <code>IsNull</code>, <code>IsNotNull</code>), validated <code>ORDER BY</code>, and parameterized <code>LIMIT</code>/<code>OFFSET</code>.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Provides safe, injection-proof querying across arbitrary tables using parameters instead of writing custom SQL or repository classes per table.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 --op Select --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> [--columns <span class="ph">&lt;col1,col2,...&gt;</span>] [--criteria <span class="ph">&lt;json_object&gt;</span>] [--filters <span class="ph">&lt;json_array&gt;</span>] [--order-by <span class="ph">&lt;col1:asc|desc,...&gt;</span>] [--limit <span class="ph">&lt;n&gt;</span>] [--offset <span class="ph">&lt;n&gt;</span>] [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># Windows cmd.exe:
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op select --db sakila --table actor --columns actor_id,first_name,last_name --filters "[{\"column\":\"first_name\",\"operator\":\"Like\",\"value\":\"A%\"}]" --order-by actor_id:desc --limit 5
+
+# Or load filters from a file (@filters.json):
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op select --db sakila --table actor --columns actor_id,first_name,last_name --filters @filters.json --order-by actor_id:desc --limit 5</pre>
+        </div>
+      </article>
+
+      <article id="fn-insert" class="feature-card" data-search="insert create values auto_increment">
+        <div class="feature-header">
+          <h3>Schema-Validated Insert</h3>
+          <span class="tag tag-write">Operation: Insert</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Validates supplied column names, rejects direct writes to computed/generated columns, ensures all required non-nullable columns (without defaults or <code>auto_increment</code>) are provided, executes parameterized <code>INSERT</code>, and returns <code>AffectedRows</code> + <code>InsertedId</code>.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Catches missing required fields, typos in column names, and invalid <code>NULL</code> values before sending SQL to MySQL.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 --op Insert --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> --values "<span class="ph">{\"&lt;col1&gt;\":&lt;val1&gt;,\"&lt;col2&gt;\":&lt;val2&gt;}</span>" [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># Requires AllowWriteOperations=true (or pass --dry-run to preview SQL safely)
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op insert --db sakila --table actor --values "{\"first_name\":\"JANE\",\"last_name\":\"DOE\"}" --dry-run</pre>
+        </div>
+      </article>
+
+      <article id="fn-update" class="feature-card" data-search="update modify values criteria filters">
+        <div class="feature-header">
+          <h3>Schema-Validated Update</h3>
+          <span class="tag tag-write">Operation: Update</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Updates matching rows using validated <code>--values</code> and mandatory <code>--criteria</code> or <code>--filters</code>. Rejects empty values, generated column writes, <code>NULL</code> on non-nullable/<code>auto_increment</code> columns, and filterless updates.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Prevents accidental full-table updates and enforces table constraints consistently through metadata.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 --op Update --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> --values "<span class="ph">{\"&lt;col&gt;\":&lt;new_val&gt;}</span>" (--criteria "<span class="ph">{\"&lt;key_col&gt;\":&lt;key_val&gt;}</span>" | --filters <span class="ph">@filters.json</span>) [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op update --db sakila --table actor --values "{\"last_name\":\"SMITH\"}" --criteria "{\"actor_id\":201}" --dry-run</pre>
+        </div>
+      </article>
+
+      <article id="fn-delete" class="feature-card" data-search="delete remove criteria filters">
+        <div class="feature-header">
+          <h3>Schema-Validated Delete</h3>
+          <span class="tag tag-write">Operation: Delete</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Deletes matching rows from a base table using mandatory <code>--criteria</code> or <code>--filters</code> and returns the number of affected rows.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Enforces mandatory <code>WHERE</code> conditions, system-DB blocking, and <code>AllowWriteOperations</code> checks so destructive operations stay controlled.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>ConsoleApp1 --op Delete --db <span class="ph">&lt;database_name&gt;</span> --table <span class="ph">&lt;table_name&gt;</span> (--criteria "<span class="ph">{\"&lt;key_col&gt;\":&lt;key_val&gt;}</span>" | --filters <span class="ph">@filters.json</span>) [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre>dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --op delete --db sakila --table actor --filters "[{\"column\":\"actor_id\",\"operator\":\"In\",\"value\":[201,202]}]" --dry-run</pre>
+        </div>
+      </article>
+
+      <!-- Automation & Batch -->
+      <h2 class="section-heading">JSON Jobs &amp; Transactional Batches</h2>
+
+      <article id="fn-request-file" class="feature-card" data-search="request json file EngineRequest -r">
+        <div class="feature-header">
+          <h3>Single JSON Request Execution (--request)</h3>
+          <span class="tag tag-read">CliRequestParser · EngineRequest</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Loads a complete <code>EngineRequest</code> payload from a JSON file and executes it through <code>DatabaseEngine</code>. Any additional CLI flags (such as <code>--dry-run</code>, <code>--db</code>, or <code>--format json</code>) override values in the file.</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Complex filters, sorting, and multi-column payloads are tedious and error-prone to escape in shell strings; JSON request files make operations reusable, versionable, and automation-friendly.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># request.json
+{
+  "connection": "<span class="ph">&lt;optional_connection_name&gt;</span>",
+  "operation": "<span class="ph">&lt;Inspect|Refresh|Select|Insert|Update|Delete&gt;</span>",
+  "databaseName": "<span class="ph">&lt;database_name&gt;</span>",
+  "tableName": "<span class="ph">&lt;table_name&gt;</span>",
+  "columns": ["<span class="ph">&lt;col1&gt;</span>", "<span class="ph">&lt;col2&gt;</span>"],
+  "filters": [{ "column": "<span class="ph">&lt;col&gt;</span>", "operator": "<span class="ph">&lt;FilterOperator&gt;</span>", "value": <span class="ph">&lt;value&gt;</span> }],
+  "orderBy": [{ "column": "<span class="ph">&lt;col&gt;</span>", "descending": <span class="ph">&lt;true|false&gt;</span> }],
+  "limit": <span class="ph">&lt;n&gt;</span>,
+  "dryRun": <span class="ph">&lt;true|false&gt;</span>
+}
+
+ConsoleApp1 --request <span class="ph">&lt;path_to_request.json&gt;</span> [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># select-actors.json
+{
+  "operation": "Select",
+  "databaseName": "sakila",
+  "tableName": "actor",
+  "columns": ["actor_id", "first_name", "last_name"],
+  "filters": [{ "column": "last_name", "operator": "Like", "value": "K%" }],
+  "orderBy": [{ "column": "actor_id", "descending": false }],
+  "limit": 10
+}
+
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --request select-actors.json --format json</pre>
+        </div>
+      </article>
+
+      <article id="fn-batch" class="feature-card" data-search="batch transaction rollback no-transaction -b">
+        <div class="feature-header">
+          <h3>Transactional Batch Execution (--batch)</h3>
+          <span class="tag tag-write">DatabaseEngine.ExecuteBatch</span>
+        </div>
+        <div class="sub-grid">
+          <div class="sub-box">
+            <div class="sub-label">1. Description</div>
+            <p>Executes an ordered list of <code>EngineRequest</code> steps from a JSON array or <code>BatchJobRequest</code> object. By default, runs all CRUD steps on the same connection &amp; database inside a single <code>MySqlTransaction</code> (auto-rolling back on error unless <code>--no-transaction</code> is set).</p>
+          </div>
+          <div class="sub-box">
+            <div class="sub-label">2. Why It Was Made</div>
+            <p>Real workflows often need multiple dependent writes (e.g., insert + update + verify) to succeed or fail atomically as one unit.</p>
+          </div>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>3. Syntax (with placeholders)</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># batch.json
+{
+  "transactional": <span class="ph">&lt;true|false&gt;</span>,
+  "requests": [
+    { "operation": "<span class="ph">&lt;Insert|Update|Delete|Select&gt;</span>", "databaseName": "<span class="ph">&lt;db&gt;</span>", "tableName": "<span class="ph">&lt;table&gt;</span>", ... },
+    { "operation": "<span class="ph">&lt;Insert|Update|Delete|Select&gt;</span>", "databaseName": "<span class="ph">&lt;db&gt;</span>", "tableName": "<span class="ph">&lt;table&gt;</span>", ... }
+  ]
+}
+
+ConsoleApp1 --batch <span class="ph">&lt;path_to_batch.json&gt;</span> [--no-transaction] [--dry-run] [--format <span class="ph">&lt;text|json&gt;</span>]</pre>
+        </div>
+        <div class="code-block-wrap">
+          <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
+<pre># actor-batch.json
+[
+  {
+    "operation": "Insert",
+    "databaseName": "sakila",
+    "tableName": "actor",
+    "values": { "first_name": "ALICE", "last_name": "TEST" },
+    "dryRun": true
+  },
+  {
+    "operation": "Update",
+    "databaseName": "sakila",
+    "tableName": "actor",
+    "values": { "last_name": "VERIFIED" },
+    "criteria": { "actor_id": 1 },
+    "dryRun": true
+  }
+]
+
+dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --batch actor-batch.json</pre>
+        </div>
+      </article>
+
+      <!-- Reference Tables -->
+      <h2 id="reference" class="section-heading">Quick Reference Tables</h2>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>FilterOperator</th>
+              <th>Generated SQL</th>
+              <th>Value Requirement</th>
+              <th>Example</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>Eq</code></td><td><code>`col` = @filter0</code> (or <code>IS NULL</code> if null)</td><td>Any scalar or <code>null</code></td><td><code>{"column":"actor_id","operator":"Eq","value":1}</code></td></tr>
+            <tr><td><code>Neq</code></td><td><code>`col` &lt;&gt; @filter0</code> (or <code>IS NOT NULL</code> if null)</td><td>Any scalar or <code>null</code></td><td><code>{"column":"first_name","operator":"Neq","value":"PENELOPE"}</code></td></tr>
+            <tr><td><code>Gt</code> / <code>Gte</code></td><td><code>`col` &gt; @filter0</code> / <code>&gt;=</code></td><td>Non-null scalar</td><td><code>{"column":"actor_id","operator":"Gte","value":10}</code></td></tr>
+            <tr><td><code>Lt</code> / <code>Lte</code></td><td><code>`col` &lt; @filter0</code> / <code>&lt;=</code></td><td>Non-null scalar</td><td><code>{"column":"actor_id","operator":"Lt","value":50}</code></td></tr>
+            <tr><td><code>Like</code></td><td><code>`col` LIKE @filter0</code></td><td>Non-null string pattern</td><td><code>{"column":"first_name","operator":"Like","value":"A%"}</code></td></tr>
+            <tr><td><code>In</code></td><td><code>`col` IN (@filter0, @filter1, ...)</code></td><td>Non-empty array (no nulls)</td><td><code>{"column":"actor_id","operator":"In","value":[1,2,3]}</code></td></tr>
+            <tr><td><code>IsNull</code> / <code>IsNotNull</code></td><td><code>`col` IS NULL</code> / <code>IS NOT NULL</code></td><td>Value ignored</td><td><code>{"column":"original_language_id","operator":"IsNull"}</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <footer>
+    MySQL Schema &amp; Data Engine (ConsoleApp1) · Self-contained static web documentation (works offline via <code>file://</code> or hosted on any static web server).
+  </footer>
+
+  <script>
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('theme-toggle');
+    themeBtn.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      themeBtn.textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
+    });
+
+    const searchInput = document.getElementById('search');
+    const cards = Array.from(document.querySelectorAll('.feature-card'));
+    const emptyState = document.getElementById('empty-state');
+
+    searchInput.addEventListener('input', () => {
+      const query = searchInput.value.trim().toLowerCase();
+      let visibleCount = 0;
+
+      cards.forEach(card => {
+        const haystack = (card.textContent + ' ' + (card.dataset.search || '')).toLowerCase();
+        const match = !query || haystack.includes(query);
+        card.classList.toggle('hidden', !match);
+        if (match) visibleCount++;
+      });
+
+      emptyState.style.display = visibleCount === 0 ? 'block' : 'none';
+    });
+
+    document.querySelectorAll('.copy-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const pre = btn.closest('.code-block-wrap').querySelector('pre');
+        const text = pre.innerText;
+        try {
+          await navigator.clipboard.writeText(text);
+          const prev = btn.textContent;
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = prev; }, 1400);
+        } catch {
+          btn.textContent = 'Select & Ctrl+C';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+        }
+      });
+    });
+
+    const navLinks = Array.from(document.querySelectorAll('.nav-link'));
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const id = entry.target.getAttribute('id');
+          navLinks.forEach(link => {
+            link.classList.toggle('active', link.getAttribute('href') === '#' + id);
+          });
+        }
+      });
+    }, { rootMargin: '-20% 0px -70% 0px' });
+
+    document.querySelectorAll('section[id], article[id], div[id="architecture"], h2[id]').forEach(el => observer.observe(el));
+  </script>
+</body>
+</html>

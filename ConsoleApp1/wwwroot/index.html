@@ -1,0 +1,1270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Database Explorer</title>
+  <style>
+    :root { color-scheme: light; font-family: "Segoe UI", Arial, sans-serif; color: #172033; background: #f3f5f9; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    header { height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; background: #fff; border-bottom: 1px solid #dce2ec; }
+    header h1 { margin: 0; font-size: 19px; }
+    .layout { min-height: calc(100vh - 64px); display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 18px; padding: 18px; }
+    .panel { min-width: 0; background: #fff; border: 1px solid #dce2ec; border-radius: 10px; box-shadow: 0 2px 8px #1720330b; }
+    .sidebar { display: flex; flex-direction: column; max-height: calc(100vh - 100px); }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid #e8ecf2; }
+    .panel-head h2, .content h2 { margin: 0; font-size: 16px; }
+    .connection-picker { padding: 12px 16px; border-bottom: 1px solid #e8ecf2; }
+    .connection-picker label { margin-bottom: 5px; }
+    button, select, input, textarea { font: inherit; }
+    button { border: 0; border-radius: 6px; background: #2459d3; color: #fff; padding: 9px 13px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #e9eef8; color: #24334d; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #tree { overflow: auto; padding: 12px; }
+    #tree details { margin: 4px 0 4px 10px; }
+    #tree summary { cursor: pointer; padding: 5px 4px; color: #29364d; }
+    .tree-item { border: 0; background: transparent; color: #29364d; padding: 5px 7px; text-align: left; font-weight: 400; width: 100%; }
+    .tree-item:hover, .tree-item.selected, #tree summary.selected { background: #edf3ff; color: #174ab8; }
+    .tree-label { color: #68758a; font-size: 12px; margin: 12px 0 4px 8px; text-transform: uppercase; letter-spacing: .04em; }
+    .content { padding: 22px; }
+    .subtle { color: #6a7588; font-size: 13px; }
+    .status { padding: 9px 12px; margin: 0 0 16px; border-radius: 6px; background: #f1f4f9; color: #526078; font-size: 13px; white-space: pre-wrap; }
+    .status.error { background: #fff0ef; color: #a42b24; }
+    .status.success { background: #eaf8f0; color: #17653a; }
+    .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 20px 0; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    select, input, textarea { width: 100%; border: 1px solid #ccd5e2; border-radius: 6px; padding: 9px 10px; background: #fff; color: #172033; }
+    textarea { min-height: 130px; resize: vertical; font-family: Consolas, monospace; font-size: 13px; }
+    .field { max-width: 340px; }
+    .json-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+    .wide { grid-column: 1 / -1; }
+    .mode-tabs { display: flex; gap: 8px; margin: 20px 0 16px; }
+    .sql-editor { min-height: 220px; }
+    .parameters-editor { min-height: 110px; }
+    .sql-help { padding: 12px; background: #f1f4f9; border-radius: 6px; color: #526078; font-size: 13px; }
+    .builder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .builder-section { border: 1px solid #e1e6ef; border-radius: 8px; padding: 14px; margin: 14px 0; }
+    .builder-section h3 { margin: 0 0 12px; font-size: 14px; }
+    .builder-row { display: grid; grid-template-columns: repeat(4, minmax(100px, 1fr)) auto; gap: 8px; align-items: end; margin: 8px 0; }
+    .builder-row label { font-size: 11px; }
+    .builder-row select, .builder-row input { min-width: 0; }
+    .builder-row button { padding: 8px; background: #f8e9e9; color: #8a2929; }
+    .builder-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .builder-wide { grid-column: 1 / -1; }
+    @media (max-width: 900px) { .builder-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .builder-grid { grid-template-columns: 1fr; } .builder-wide { grid-column: auto; } }
+    .warning { padding: 12px; border: 1px solid #f1d9a8; background: #fff9e9; color: #765313; border-radius: 6px; font-size: 13px; }
+    .result { overflow: auto; max-height: 52vh; background: #101827; color: #e6edf7; border-radius: 6px; padding: 14px; font: 12px/1.5 Consolas, monospace; white-space: pre; }
+    .result-table-wrap { overflow: auto; max-height: 52vh; border: 1px solid #dce2ec; border-radius: 8px; background: #fff; }
+    .result-table { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+    .result-table th, .result-table td { padding: 9px 12px; border-bottom: 1px solid #e8ecf2; text-align: left; }
+    .result-table th { position: sticky; top: 0; background: #f1f4f9; color: #34425a; }
+    .result-table tr:hover td { background: #f7f9fc; }
+    .result-json-details { margin-top: 10px; color: #526078; font-size: 13px; }
+    .result-json-details summary { cursor: pointer; }
+    .er-diagram-scroll { overflow: auto; max-height: 72vh; border: 1px solid #dce2ec; border-radius: 8px; background: #f8faff; padding: 20px; }
+    .er-diagram-canvas { position: relative; min-width: 900px; min-height: 320px; }
+    .er-diagram-tables { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-items: start; gap: 56px 72px; }
+    .er-table-card { min-width: 0; border: 1px solid #cbd6e6; border-radius: 8px; background: #fff; box-shadow: 0 2px 6px #17203312; overflow: hidden; }
+    .er-table-title { padding: 11px 13px; background: #eaf0fb; color: #203657; font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
+    .er-column { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 3px 8px; padding: 7px 12px; border-top: 1px solid #edf0f5; font-size: 13px; }
+    .er-column-name { overflow-wrap: anywhere; }
+    .er-column-type { color: #758197; font-size: 12px; overflow-wrap: anywhere; }
+    .er-key { display: inline-block; margin-left: 5px; padding: 2px 5px; border-radius: 4px; background: #edf3ff; color: #174ab8; font-weight: 700; font-size: 10px; }
+    .er-relationships { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+    .er-relationships line { stroke: #2459d3; stroke-width: 2; marker-end: url(#er-arrowhead); }
+    .er-relationships title { pointer-events: auto; }
+    .er-diagram-legend { margin: 0 0 12px; color: #526078; font-size: 13px; }
+    .muted { color: #758197; }
+    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } .sidebar { max-height: 42vh; } .json-grid { grid-template-columns: 1fr; } .wide { grid-column: auto; } header { padding: 0 16px; } }
+  </style>
+</head>
+<body>
+  <header><h1>Database Explorer</h1><span id="connection-label" class="subtle">Connecting…</span></header>
+  <main class="layout">
+    <aside class="panel sidebar">
+      <div class="panel-head"><h2>Server hierarchy</h2><button id="refresh">Refresh</button></div>
+      <div class="connection-picker"><label for="connection-select">Database connection</label><select id="connection-select" disabled></select></div>
+      <div id="tree"><p class="subtle">Refresh to load databases and tables.</p></div>
+    </aside>
+    <section class="panel content">
+      <div id="status" class="status">Choose a configured connection, then refresh to load its server schema.</div>
+      <h2 id="target-title">Select a database</h2>
+      <p id="target-description" class="subtle">Refresh the server, then select a database or table to start a query.</p>
+      <div id="workspace" hidden>
+        <div class="mode-tabs">
+          <button id="builder-mode" type="button">Query Builder</button>
+          <button id="sql-mode" type="button" class="secondary">SQL Text</button>
+          <button id="table-details-mode" type="button" class="secondary">Table Details</button>
+          <button id="er-diagram-mode" type="button" class="secondary" hidden>ER Diagram</button>
+        </div>
+        <section id="builder-workspace">
+          <p class="sql-help">Choose an operation and build it from the refreshed schema. SELECT supports joins and subqueries; write operations use the selected table and parameterized values/filters.</p>
+          <div class="toolbar">
+            <div class="field"><label for="builder-operation">Operation</label><select id="builder-operation"><option value="Select">SELECT</option><option value="Insert">INSERT</option><option value="Update">UPDATE</option><option value="Delete">DELETE</option></select></div>
+            <label id="builder-dry-run-label"><input id="dry-run" type="checkbox" checked style="width:auto;margin-right:6px">Preview only (dry run)</label>
+          </div>
+          <div id="write-warning" class="warning" hidden>Write operations are disabled by server configuration. Preview only is enabled.</div>
+          <div class="builder-section">
+            <label for="base-table">Table</label>
+            <select id="base-table"></select>
+          </div>
+          <div class="builder-grid">
+            <div id="select-builder-fields" class="builder-grid builder-wide">
+            <div class="builder-section builder-wide">
+              <h3>SELECT columns</h3>
+              <div id="select-columns" class="builder-grid"></div>
+            </div>
+            <div class="builder-section builder-wide">
+              <h3>JOIN tables</h3>
+              <div id="join-rows"></div>
+              <div class="builder-actions"><button id="add-join" type="button" class="secondary">Add join</button></div>
+            </div>
+            <div class="builder-section builder-wide">
+              <h3>WHERE filters</h3>
+              <div id="filter-rows"></div>
+              <div class="builder-actions"><button id="add-filter" type="button" class="secondary">Add filter</button></div>
+            </div>
+            <div class="builder-section">
+              <h3>GROUP BY</h3>
+              <div id="group-rows"></div>
+              <div class="builder-actions"><button id="add-group" type="button" class="secondary">Add group column</button></div>
+            </div>
+            <div class="builder-section">
+              <h3>ORDER BY</h3>
+              <div id="order-rows"></div>
+              <div class="builder-actions"><button id="add-order" type="button" class="secondary">Add sort</button></div>
+            </div>
+            <div class="builder-section">
+              <h3>Row limit</h3>
+              <input id="builder-limit" type="number" min="1" max="1000" value="100" aria-label="Maximum rows">
+            </div>
+            <div class="builder-section builder-wide">
+              <h3>Parameter values (JSON)</h3>
+              <textarea id="builder-parameters" class="parameters-editor" spellcheck="false" placeholder='{"minimumAge": 18}'>{}</textarea>
+            </div>
+            </div>
+            <div id="crud-builder-fields" class="builder-wide" hidden>
+              <p class="sql-help">Select a column and type its value directly; text does not need JSON quotes. For IN filters, enter comma-separated values. UPDATE and DELETE require at least one match filter.</p>
+              <div id="crud-values-field" class="builder-section">
+                <h3>Values to set</h3>
+                <div id="crud-value-rows"></div>
+                <div class="builder-actions"><button id="add-crud-value" type="button" class="secondary">Add column value</button></div>
+              </div>
+              <div id="crud-filters-field" class="builder-section">
+                <h3>Match filters</h3>
+                <div id="crud-filter-rows"></div>
+                <div class="builder-actions"><button id="add-crud-filter" type="button" class="secondary">Add filter</button></div>
+              </div>
+            </div>
+            <div class="wide"><button id="run-builder" type="button">Run SELECT</button></div>
+          </div>
+        </section>
+        <section id="sql-workspace" hidden>
+          <label for="sql-text">SQL statement</label>
+          <textarea id="sql-text" class="sql-editor" spellcheck="false" placeholder="SELECT ...\nFROM ...\nJOIN ... ON ...\nWHERE ..."></textarea>
+          <div class="json-grid">
+            <div>
+              <label for="sql-parameters">Parameters (JSON object)</label>
+              <textarea id="sql-parameters" class="parameters-editor" spellcheck="false" placeholder='{"minimumAge": 18}'>{}</textarea>
+            </div>
+            <div class="sql-help">Write a SELECT query using syntax supported by the selected database. JOINs and subqueries are supported. Use named placeholders such as <code>:minimumAge</code> and provide their values as JSON. Values are bound separately from the SQL text; the Query Builder generates provider-specific identifier and row-limit syntax.</div>
+            <div class="wide"><button id="run-query" type="button">Run SQL query</button></div>
+          </div>
+        </section>
+        <section id="table-details-workspace" hidden>
+          <div id="table-details-content" class="builder-grid"></div>
+        </section>
+        <section id="er-diagram-workspace" hidden>
+          <p class="sql-help">Straight arrows point from a foreign-key column to the referenced table. Hover over an arrow to see the exact column mapping. PK and FK badges identify key columns.</p>
+          <div id="er-diagram-content"></div>
+        </section>
+      </div>
+      <div id="result-section">
+        <h2 style="margin-top:24px">Result</h2>
+        <div id="result-view" class="result">No operation run yet.</div>
+      </div>
+    </section>
+  </main>
+<script>
+  const state = { config: null, connection: null, provider: 'MySql', database: null, table: null, schema: null, selectedButton: null, prefilledSql: '', diagramResizeObserver: null };
+  const tree = document.getElementById('tree');
+  const statusBox = document.getElementById('status');
+  const workspace = document.getElementById('workspace');
+  const operation = document.getElementById('builder-operation');
+  const resultBox = document.getElementById('result-view');
+
+  function setStatus(message, kind = '') {
+    statusBox.textContent = message;
+    statusBox.className = `status ${kind}`;
+  }
+
+  function formatResultCell(value) {
+    if (value === null || value === undefined) return 'NULL';
+    if (typeof value === 'object') return JSON.stringify(value);
+    return String(value);
+  }
+
+  function renderResult(response) {
+    resultBox.replaceChildren();
+    resultBox.className = '';
+    const rows = response?.rows;
+    if (!Array.isArray(rows)) {
+      resultBox.className = 'result';
+      resultBox.textContent = JSON.stringify(response, null, 2);
+      return;
+    }
+
+    const columns = [...new Set(rows.flatMap(row => Object.keys(row)))];
+    if (!columns.length) {
+      const message = document.createElement('p');
+      message.className = 'subtle';
+      message.textContent = 'The query returned no rows.';
+      resultBox.append(message);
+    } else {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'result-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'result-table';
+      const head = document.createElement('thead');
+      const headerRow = document.createElement('tr');
+      for (const column of columns) {
+        const heading = document.createElement('th');
+        heading.textContent = column;
+        headerRow.append(heading);
+      }
+      head.append(headerRow);
+      table.append(head);
+      const body = document.createElement('tbody');
+      for (const row of rows) {
+        const tableRow = document.createElement('tr');
+        for (const column of columns) {
+          const cell = document.createElement('td');
+          cell.textContent = formatResultCell(row[column]);
+          tableRow.append(cell);
+        }
+        body.append(tableRow);
+      }
+      table.append(body);
+      wrapper.append(table);
+      resultBox.append(wrapper);
+    }
+
+    const details = document.createElement('details');
+    details.className = 'result-json-details';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Show raw JSON response';
+    const raw = document.createElement('pre');
+    raw.className = 'result';
+    raw.textContent = JSON.stringify(response, null, 2);
+    details.append(summary, raw);
+    resultBox.append(details);
+  }
+
+  async function api(path, body) {
+    const response = await fetch(path, body ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    } : undefined);
+    if (!response.ok) throw new Error(`Request failed (${response.status}): ${await response.text()}`);
+    return response.json();
+  }
+
+  function renderMetadataTable(headers, rows) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'result-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'result-table';
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    for (const header of headers) {
+      const cell = document.createElement('th');
+      cell.textContent = header;
+      headerRow.append(cell);
+    }
+    head.append(headerRow);
+    table.append(head);
+    const body = document.createElement('tbody');
+    for (const row of rows) {
+      const tableRow = document.createElement('tr');
+      for (const value of row) {
+        const cell = document.createElement('td');
+        cell.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
+        tableRow.append(cell);
+      }
+      body.append(tableRow);
+    }
+    table.append(body);
+    wrapper.append(table);
+    return wrapper;
+  }
+
+  function renderTableDetails(tableSchema) {
+    const content = document.getElementById('table-details-content');
+    content.replaceChildren();
+    const heading = document.createElement('h2');
+    heading.textContent = `${tableSchema.tableName} · ${tableSchema.tableType || 'table'}`;
+    content.append(heading);
+
+    const addSection = (title, headers, rows) => {
+      const section = document.createElement('section');
+      section.className = 'builder-section builder-wide';
+      const sectionHeading = document.createElement('h3');
+      sectionHeading.textContent = title;
+      section.append(sectionHeading);
+      if (rows.length) section.append(renderMetadataTable(headers, rows));
+      else {
+        const empty = document.createElement('p');
+        empty.className = 'subtle';
+        empty.textContent = `No ${title.toLowerCase()} found.`;
+        section.append(empty);
+      }
+      content.append(section);
+    };
+
+    addSection('Columns', ['Name', 'Type', 'Length / precision', 'Nullable', 'Default', 'Identity', 'Computed'],
+      (tableSchema.columns || []).map(column => [column.columnName, column.columnType || column.dataType, column.length > 0 ? column.length : `${column.precision || 0}, ${column.scale || 0}`, column.isNullable ? 'Yes' : 'No', column.defaultValue, column.isIdentity ? 'Yes' : 'No', column.isComputed ? 'Yes' : 'No']));
+    addSection('Constraints', ['Name', 'Type', 'Columns', 'References'],
+      (tableSchema.constraints || []).map(constraint => [constraint.name, constraint.type, (constraint.columns || []).join(', '), constraint.referencedTable ? `${constraint.referencedTable} (${(constraint.referencedColumns || []).join(', ')})` : '']));
+    addSection('Indexes', ['Name', 'Type', 'Unique', 'Columns'],
+      (tableSchema.indexes || []).map(index => [index.name, index.indexType, index.isUnique ? 'Yes' : 'No', (index.columns || []).join(', ')]));
+  }
+
+  async function showTableDetails(database, table) {
+    state.database = database;
+    state.table = table;
+    workspace.hidden = false;
+    document.getElementById('target-title').textContent = `${database.databaseName}.${table.tableName}`;
+    document.getElementById('target-description').textContent = 'Table metadata from the selected database.';
+    showMode('details');
+    const content = document.getElementById('table-details-content');
+    content.replaceChildren();
+    const loading = document.createElement('p');
+    loading.className = 'subtle';
+    loading.textContent = 'Loading table metadata…';
+    content.append(loading);
+    setStatus(`Loading details for ${table.tableName}…`);
+    try {
+      const separator = table.tableName.lastIndexOf('.');
+      const schemaName = state.provider === 'MySql' || separator < 0 ? null : table.tableName.slice(0, separator);
+      const tableName = schemaName ? table.tableName.slice(separator + 1) : table.tableName;
+      const response = await api('/api/table-details', {
+        connection: state.connection,
+        databaseName: database.databaseName,
+        schemaName,
+        tableName
+      });
+      if (!response.success) throw new Error(response.error || 'Could not load table details.');
+      renderTableDetails(response.schema);
+      setStatus(`Loaded metadata for ${table.tableName}.`, 'success');
+    } catch (error) {
+      content.replaceChildren();
+      const message = document.createElement('p');
+      message.className = 'status error';
+      message.textContent = error.message;
+      content.append(message);
+      setStatus(error.message, 'error');
+    }
+  }
+
+  function renderErDiagram(database) {
+    const content = document.getElementById('er-diagram-content');
+    if (state.diagramResizeObserver) state.diagramResizeObserver.disconnect();
+    content.replaceChildren();
+
+    if (!database.tables?.length) {
+      const empty = document.createElement('p');
+      empty.className = 'subtle';
+      empty.textContent = 'This database has no tables to diagram.';
+      content.append(empty);
+      return;
+    }
+
+    const scroll = document.createElement('div');
+    scroll.className = 'er-diagram-scroll';
+    const canvas = document.createElement('div');
+    canvas.className = 'er-diagram-canvas';
+    const relationshipsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    relationshipsSvg.classList.add('er-relationships');
+    relationshipsSvg.setAttribute('aria-label', 'Straight foreign-key connectors point from foreign keys to referenced tables.');
+    const definitions = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+    marker.setAttribute('id', 'er-arrowhead');
+    marker.setAttribute('viewBox', '0 0 10 10');
+    marker.setAttribute('refX', '9');
+    marker.setAttribute('refY', '5');
+    marker.setAttribute('markerWidth', '7');
+    marker.setAttribute('markerHeight', '7');
+    marker.setAttribute('orient', 'auto-start-reverse');
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    arrow.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
+    arrow.setAttribute('fill', '#2459d3');
+    marker.append(arrow);
+    definitions.append(marker);
+    relationshipsSvg.append(definitions);
+
+    const tables = document.createElement('div');
+    tables.className = 'er-diagram-tables';
+    canvas.append(relationshipsSvg, tables);
+    scroll.append(canvas);
+    content.append(scroll);
+
+    const tableByName = new Map();
+    const tablesByLeafName = new Map();
+    const tableElements = new Map();
+    database.tables.forEach((table, index) => {
+      const tableKey = table.tableName.toLocaleLowerCase();
+      tableByName.set(tableKey, table);
+      const leafName = table.tableName.split('.').pop().toLocaleLowerCase();
+      const sameNameTables = tablesByLeafName.get(leafName) || [];
+      sameNameTables.push(table);
+      tablesByLeafName.set(leafName, sameNameTables);
+
+      const card = document.createElement('article');
+      card.className = 'er-table-card';
+      card.id = `er-table-${index}`;
+      const title = document.createElement('div');
+      title.className = 'er-table-title';
+      title.textContent = table.tableName;
+      card.append(title);
+
+      for (const column of table.columns || []) {
+        const row = document.createElement('div');
+        row.className = 'er-column';
+        const name = document.createElement('span');
+        name.className = 'er-column-name';
+        name.textContent = column.columnName;
+        if (column.isPrimaryKey) {
+          const primaryKey = document.createElement('span');
+          primaryKey.className = 'er-key';
+          primaryKey.textContent = 'PK';
+          name.append(primaryKey);
+        }
+        if (column.isForeignKey) {
+          const foreignKey = document.createElement('span');
+          foreignKey.className = 'er-key';
+          foreignKey.textContent = 'FK';
+          name.append(foreignKey);
+        }
+        const type = document.createElement('span');
+        type.className = 'er-column-type';
+        type.textContent = column.columnType || column.dataType || '';
+        row.append(name, type);
+        card.append(row);
+      }
+      tables.append(card);
+      tableElements.set(tableKey, card);
+    });
+
+    const relationships = [];
+    for (const source of database.tables) {
+      for (const constraint of source.constraints || []) {
+        if (!constraint.referencedTable || !constraint.type?.toLocaleUpperCase().includes('FOREIGN KEY')) continue;
+        if (constraint.referencedDatabase && constraint.referencedDatabase.toLocaleLowerCase() !== database.databaseName.toLocaleLowerCase()) continue;
+        const referencedName = constraint.referencedTable.toLocaleLowerCase();
+        const exactTarget = tableByName.get(referencedName);
+        const sameNameTables = tablesByLeafName.get(referencedName.split('.').pop()) || [];
+        const target = exactTarget || (sameNameTables.length === 1 ? sameNameTables[0] : null);
+        const sourceElement = tableElements.get(source.tableName.toLocaleLowerCase());
+        const targetElement = target ? tableElements.get(target.tableName.toLocaleLowerCase()) : null;
+        if (sourceElement && targetElement) relationships.push({ source: sourceElement, target: targetElement, constraint });
+      }
+    }
+
+    const drawRelationships = () => {
+      const width = Math.max(canvas.clientWidth, tables.scrollWidth);
+      const height = Math.max(canvas.clientHeight, tables.scrollHeight);
+      relationshipsSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      relationshipsSvg.replaceChildren(definitions);
+      const bounds = canvas.getBoundingClientRect();
+
+      for (const relationship of relationships) {
+        const source = relationship.source.getBoundingClientRect();
+        const target = relationship.target.getBoundingClientRect();
+        const sameTable = relationship.source === relationship.target;
+        let x1;
+        let y1;
+        let x2;
+        let y2;
+        if (sameTable) {
+          x1 = source.right - bounds.left;
+          y1 = source.top + 16 - bounds.top;
+          x2 = source.right - bounds.left;
+          y2 = source.top + 46 - bounds.top;
+        } else {
+          const sourceCenterX = source.left + source.width / 2;
+          const sourceCenterY = source.top + source.height / 2;
+          const targetCenterX = target.left + target.width / 2;
+          const targetCenterY = target.top + target.height / 2;
+          const horizontal = Math.abs(targetCenterX - sourceCenterX) >= Math.abs(targetCenterY - sourceCenterY);
+          if (horizontal) {
+            const sourceOnLeft = sourceCenterX <= targetCenterX;
+            x1 = (sourceOnLeft ? source.right : source.left) - bounds.left;
+            y1 = sourceCenterY - bounds.top;
+            x2 = (sourceOnLeft ? target.left : target.right) - bounds.left;
+            y2 = targetCenterY - bounds.top;
+          } else {
+            const sourceAbove = sourceCenterY <= targetCenterY;
+            x1 = sourceCenterX - bounds.left;
+            y1 = (sourceAbove ? source.bottom : source.top) - bounds.top;
+            x2 = targetCenterX - bounds.left;
+            y2 = (sourceAbove ? target.top : target.bottom) - bounds.top;
+          }
+        }
+
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', String(x1));
+        line.setAttribute('y1', String(y1));
+        line.setAttribute('x2', String(x2));
+        line.setAttribute('y2', String(y2));
+        const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+        title.textContent = `${relationship.constraint.name}: ${relationship.source.querySelector('.er-table-title').textContent}.${(relationship.constraint.columns || []).join(', ')} references ${relationship.target.querySelector('.er-table-title').textContent}.${(relationship.constraint.referencedColumns || []).join(', ')}`;
+        line.append(title);
+        relationshipsSvg.append(line);
+      }
+    };
+
+    state.diagramResizeObserver = new ResizeObserver(() => requestAnimationFrame(drawRelationships));
+    state.diagramResizeObserver.observe(canvas);
+    state.diagramResizeObserver.observe(tables);
+    requestAnimationFrame(drawRelationships);
+  }
+
+  async function showErDiagram(database) {
+    state.database = database;
+    state.table = database.tables?.[0] || null;
+    workspace.hidden = false;
+    document.getElementById('er-diagram-mode').hidden = false;
+    document.getElementById('target-title').textContent = `${database.databaseName} · ER Diagram`;
+    document.getElementById('target-description').textContent = 'Tables and declared foreign-key relationships in this database.';
+    showMode('diagram');
+    const content = document.getElementById('er-diagram-content');
+    const loading = document.createElement('p');
+    loading.className = 'subtle';
+    loading.textContent = 'Loading database relationships…';
+    content.replaceChildren(loading);
+    setStatus(`Loading ER diagram for ${database.databaseName}…`);
+    try {
+      const response = await api('/api/er-diagram', {
+        connection: state.connection,
+        databaseName: database.databaseName
+      });
+      if (!response.success) throw new Error(response.error || 'Could not load the ER diagram.');
+      renderErDiagram(response.schema);
+      setStatus(`Loaded ER diagram for ${database.databaseName}.`, 'success');
+    } catch (error) {
+      content.replaceChildren();
+      const message = document.createElement('p');
+      message.className = 'status error';
+      message.textContent = error.message;
+      content.append(message);
+      setStatus(error.message, 'error');
+    }
+  }
+
+  function makeButton(text, className = 'tree-item', onClick = null) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = text;
+    if (onClick) button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function selectDatabase(database) {
+    if (state.database?.databaseName !== database.databaseName) clearCrudRows();
+    state.database = database;
+    state.table = database.tables?.[0] || null;
+    document.getElementById('er-diagram-mode').hidden = false;
+    document.getElementById('target-title').textContent = database.databaseName;
+    document.getElementById('target-description').textContent = 'Choose a base table, then add columns, joins, filters, and subqueries from the schema.';
+    workspace.hidden = false;
+    renderBuilder();
+    showMode('builder');
+  }
+
+  function selectTable(database, table, button) {
+    if (state.database?.databaseName !== database.databaseName || state.table?.tableName !== table.tableName) clearCrudRows();
+    if (state.selectedButton) state.selectedButton.classList.remove('selected');
+    state.selectedButton = button;
+    button.classList.add('selected');
+    state.database = database;
+    state.table = table;
+    document.getElementById('target-title').textContent = `${database.databaseName}.${table.tableName}`;
+    document.getElementById('target-description').textContent = `${table.columns.length} columns · ${table.tableType || 'table'} · SQL mode supports joins and subqueries.`;
+    workspace.hidden = false;
+    const sqlEditor = document.getElementById('sql-text');
+    if (!sqlEditor.value.trim() || sqlEditor.value === state.prefilledSql) {
+      const limitClause = state.provider === 'SqlServer'
+        ? 'ORDER BY (SELECT 1)\nOFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY'
+        : 'LIMIT 100';
+      state.prefilledSql = `SELECT *\nFROM ${quoteSqlPath(table.tableName)}\n${limitClause}`;
+      sqlEditor.value = state.prefilledSql;
+    }
+    renderBuilder();
+    showMode('builder');
+    updateOperationFields();
+  }
+
+  function renderTree(server) {
+    tree.replaceChildren();
+    const root = document.createElement('details');
+    root.open = true;
+    const rootSummary = document.createElement('summary');
+    rootSummary.textContent = `${server.serverName || 'Database server'} · ${server.serverVersion || 'version unknown'}`;
+    root.append(rootSummary);
+
+    for (const database of server.databases || []) {
+      const databaseNode = document.createElement('details');
+      const databaseSummary = document.createElement('summary');
+      databaseSummary.textContent = database.databaseName;
+      databaseSummary.addEventListener('click', () => selectDatabase(database));
+      databaseNode.append(databaseSummary);
+      const diagramButton = makeButton('ER Diagram', 'tree-item', () => showErDiagram(database));
+      databaseNode.append(diagramButton);
+
+      const tablesHeading = document.createElement('div');
+      tablesHeading.className = 'tree-label';
+      tablesHeading.textContent = 'Tables';
+      databaseNode.append(tablesHeading);
+      for (const table of database.tables || []) {
+        const tableNode = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = table.tableName;
+        summary.addEventListener('click', event => {
+          event.preventDefault();
+          tableNode.open = !tableNode.open;
+          selectTable(database, table, summary);
+        });
+        tableNode.append(summary);
+        const detailsButton = makeButton('Table details', 'tree-item');
+        detailsButton.addEventListener('click', () => showTableDetails(database, table));
+        tableNode.append(detailsButton);
+        const columns = document.createElement('div');
+        for (const column of table.columns || []) {
+          columns.append(makeButton(`${column.columnName}  ·  ${column.columnType || column.dataType}`, 'tree-item muted'));
+        }
+        tableNode.append(columns);
+        databaseNode.append(tableNode);
+      }
+
+      if ((database.views || []).length) {
+        const viewsHeading = document.createElement('div');
+        viewsHeading.className = 'tree-label';
+        viewsHeading.textContent = 'Views';
+        databaseNode.append(viewsHeading);
+        for (const view of database.views) {
+          const viewLabel = document.createElement('div');
+          viewLabel.className = 'tree-item muted';
+          viewLabel.textContent = `${view.viewName} · view`;
+          databaseNode.append(viewLabel);
+        }
+      }
+      root.append(databaseNode);
+    }
+    tree.append(root);
+    if (!server.databases?.length) {
+      const empty = document.createElement('p');
+      empty.className = 'subtle';
+      empty.textContent = 'No databases returned. Check the connection and permissions.';
+      tree.append(empty);
+    }
+  }
+
+  async function refreshSchema() {
+    const button = document.getElementById('refresh');
+    button.disabled = true;
+    button.textContent = 'Refreshing…';
+    setStatus(`Connecting to ${state.provider} and reading schema…`);
+    try {
+      const response = await api('/api/execute', {
+        operation: 'Refresh',
+        connection: state.connection
+      });
+      renderResult(response);
+      if (!response.success) throw new Error(response.error || 'Schema refresh failed.');
+      state.schema = response.schema;
+      renderTree(response.schema);
+      setStatus(`Schema refreshed${response.isInitialBaseline ? ' (initial snapshot)' : response.hasChanges ? ' (changes detected)' : ''}.`, 'success');
+    } catch (error) {
+      setStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Refresh';
+    }
+  }
+
+  function showMode(mode) {
+    if (mode !== 'diagram' && state.diagramResizeObserver) {
+      state.diagramResizeObserver.disconnect();
+      state.diagramResizeObserver = null;
+    }
+    document.getElementById('builder-workspace').hidden = mode !== 'builder';
+    document.getElementById('sql-workspace').hidden = mode !== 'sql';
+    document.getElementById('table-details-workspace').hidden = mode !== 'details';
+    document.getElementById('er-diagram-workspace').hidden = mode !== 'diagram';
+    document.getElementById('result-section').hidden = mode === 'details' || mode === 'diagram';
+    document.getElementById('builder-mode').classList.toggle('secondary', mode !== 'builder');
+    document.getElementById('sql-mode').classList.toggle('secondary', mode !== 'sql');
+    document.getElementById('table-details-mode').classList.toggle('secondary', mode !== 'details');
+    document.getElementById('er-diagram-mode').classList.toggle('secondary', mode !== 'diagram');
+  }
+
+  function makeField(labelText, control) {
+    const wrapper = document.createElement('div');
+    const label = document.createElement('label');
+    label.textContent = labelText;
+    wrapper.append(label, control);
+    return wrapper;
+  }
+
+  function makeSelect(options) {
+    const select = document.createElement('select');
+    for (const [value, text] of options) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      select.append(option);
+    }
+    return select;
+  }
+
+  function databaseTables() {
+    return state.database?.tables || [];
+  }
+
+  function qualifiedColumns() {
+    const tables = [state.table, ...Array.from(document.querySelectorAll('#join-rows select[data-role="join-table"]'))
+      .map(select => databaseTables().find(table => table.tableName === select.value)).filter(Boolean)];
+    return tables.flatMap(table => (table.columns || []).map(column => ({
+      tableName: table.tableName,
+      columnName: column.columnName,
+      label: `${table.tableName}.${column.columnName}`
+    })));
+  }
+
+  function getSchemaColumn(tableName, columnName) {
+    const table = databaseTables().find(item => item.tableName === tableName);
+    return table?.columns?.find(column => column.columnName === columnName);
+  }
+
+  function getQualifiedSchemaColumn(selection) {
+    for (const table of databaseTables()) {
+      const column = table.columns?.find(item => `${table.tableName}.${item.columnName}` === selection);
+      if (column) return column;
+    }
+    return undefined;
+  }
+
+  function getDateTimeInputType(column) {
+    const dataType = (column?.dataType || '').toLowerCase();
+    const sqlType = `${dataType} ${column?.columnType || ''}`.toLowerCase();
+    if (state.provider === 'SqlServer' && dataType === 'timestamp') return 'text';
+    if (sqlType.includes('datetime') || sqlType.includes('timestamp')) return 'datetime-local';
+    if (sqlType.includes('date')) return 'date';
+    if (sqlType.includes('time')) return 'time';
+    return 'text';
+  }
+
+  function configureValueInput(input, column, operator) {
+    input.type = operator === 'IN' ? 'text' : getDateTimeInputType(column);
+    input.placeholder = operator === 'IN' ? 'Enter values (comma-separated or JSON)' : 'Enter a value';
+  }
+
+  function renderBuilder() {
+    if (!state.database) return;
+    const baseTable = document.getElementById('base-table');
+    const currentTable = state.table?.tableName || baseTable.value;
+    baseTable.replaceChildren(...databaseTables().map(table => {
+      const option = document.createElement('option'); option.value = table.tableName; option.textContent = table.tableName; return option;
+    }));
+    if (currentTable && databaseTables().some(table => table.tableName === currentTable)) baseTable.value = currentTable;
+    state.table = databaseTables().find(table => table.tableName === baseTable.value) || null;
+    const selected = new Set(Array.from(document.querySelectorAll('#select-columns input:checked')).map(input => input.value));
+    document.getElementById('select-columns').replaceChildren();
+    if (!state.table) return;
+    const tables = [state.table, ...Array.from(document.querySelectorAll('#join-rows select[data-role="join-table"]'))
+      .map(select => databaseTables().find(table => table.tableName === select.value)).filter(Boolean)];
+    for (const table of tables) {
+      for (const column of table.columns || []) {
+        const wrapper = document.createElement('label');
+        wrapper.style.fontWeight = '400';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = `${table.tableName}.${column.columnName}`;
+        checkbox.checked = selected.has(checkbox.value) || (selected.size === 0 && table.tableName === state.table.tableName);
+        checkbox.style.width = 'auto';
+        checkbox.style.marginRight = '6px';
+        wrapper.append(checkbox, document.createTextNode(`${table.tableName}.${column.columnName}`));
+        document.getElementById('select-columns').append(wrapper);
+      }
+    }
+    const choices = qualifiedColumns().map(column => [column.label, column.label]);
+    for (const filterSelect of document.querySelectorAll('#filter-rows select[data-role="filter-column"]')) {
+      const current = filterSelect.value;
+      filterSelect.replaceChildren(...choices.map(([value, text]) => {
+        const option = document.createElement('option'); option.value = value; option.textContent = text; return option;
+      }));
+      if (choices.some(([value]) => value === current)) filterSelect.value = current;
+    }
+    for (const id of ['group-rows', 'order-rows']) {
+      for (const select of document.querySelectorAll(`#${id} select[data-role="schema-column"]`)) {
+        const current = select.value;
+        select.replaceChildren(...choices.map(([value, text]) => {
+          const option = document.createElement('option'); option.value = value; option.textContent = text; return option;
+        }));
+        if (choices.some(([value]) => value === current)) select.value = current;
+      }
+    }
+  }
+
+  function addJoinRow() {
+    const row = document.createElement('div');
+    row.className = 'builder-row';
+    const tables = databaseTables().filter(table => table.tableName !== state.table?.tableName);
+    const tableSelect = makeSelect(tables.map(table => [table.tableName, table.tableName]));
+    tableSelect.dataset.role = 'join-table';
+    const typeSelect = makeSelect([['INNER JOIN', 'INNER JOIN'], ['LEFT JOIN', 'LEFT JOIN'], ['RIGHT JOIN', 'RIGHT JOIN']]);
+    const localSelect = makeSelect([]);
+    const remoteSelect = makeSelect([]);
+    const remove = makeButton('Remove');
+    remove.addEventListener('click', () => { row.remove(); renderBuilder(); });
+    function updateJoinColumns() {
+      const localTable = [state.table, ...Array.from(document.querySelectorAll('#join-rows select[data-role="join-table"]'))
+        .map(select => databaseTables().find(table => table.tableName === select.value)).filter(Boolean)]
+        .find(table => table.tableName === localSelect.dataset.table) || state.table;
+      const remoteTable = databaseTables().find(table => table.tableName === tableSelect.value);
+      const currentLocal = localSelect.value;
+      const currentRemote = remoteSelect.value;
+      localSelect.replaceChildren(...(localTable?.columns || []).map(column => {
+        const option = document.createElement('option'); option.value = column.columnName; option.textContent = `${localTable.tableName}.${column.columnName}`; return option;
+      }));
+      remoteSelect.replaceChildren(...(remoteTable?.columns || []).map(column => {
+        const option = document.createElement('option'); option.value = column.columnName; option.textContent = `${remoteTable.tableName}.${column.columnName}`; return option;
+      }));
+      if (currentLocal) localSelect.value = currentLocal;
+      if (currentRemote) remoteSelect.value = currentRemote;
+      remoteSelect.dataset.table = remoteTable?.tableName || '';
+      renderBuilder();
+    }
+    localSelect.dataset.table = state.table.tableName;
+    tableSelect.addEventListener('change', updateJoinColumns);
+    localSelect.addEventListener('focus', () => {
+      const source = localSelect.dataset.table;
+      const sourceSchema = databaseTables().find(table => table.tableName === source) || state.table;
+      localSelect.replaceChildren(...(sourceSchema?.columns || []).map(column => {
+        const option = document.createElement('option'); option.value = column.columnName; option.textContent = `${sourceSchema.tableName}.${column.columnName}`; return option;
+      }));
+    });
+    row.append(makeField('Join type', typeSelect), makeField('Table', tableSelect), makeField('Left column', localSelect), makeField('Right column', remoteSelect), remove);
+    document.getElementById('join-rows').append(row);
+    updateJoinColumns();
+  }
+
+  function addFilterRow() {
+    const row = document.createElement('div');
+    row.className = 'builder-row';
+    const connectorSelect = makeSelect([['AND', 'AND'], ['OR', 'OR']]);
+    const columnSelect = makeSelect(qualifiedColumns().map(column => [column.label, column.label]));
+    columnSelect.dataset.role = 'filter-column';
+    const operatorSelect = makeSelect([['=', '='], ['<>', '<>'], ['>', '>'], ['>=', '>='], ['<', '<'], ['<=', '<='], ['LIKE', 'LIKE'], ['IN', 'IN'], ['IS NULL', 'IS NULL'], ['IS NOT NULL', 'IS NOT NULL'], ['IN subquery', 'IN subquery']]);
+    const value = document.createElement('input');
+    function updateFilterValueInput() {
+      const column = getQualifiedSchemaColumn(columnSelect.value);
+      configureValueInput(value, column, operatorSelect.value === 'IN' ? 'IN' : '');
+      if (operatorSelect.value === 'IN') value.placeholder = 'JSON array, e.g. [1, 2]';
+    }
+    updateFilterValueInput();
+    columnSelect.addEventListener('change', updateFilterValueInput);
+    const subquery = document.createElement('textarea');
+    subquery.placeholder = 'SELECT customer_id FROM orders WHERE total > :minimumTotal';
+    subquery.hidden = true;
+    const remove = makeButton('Remove');
+    remove.addEventListener('click', () => row.remove());
+    operatorSelect.addEventListener('change', () => {
+      value.hidden = ['IS NULL', 'IS NOT NULL', 'IN subquery'].includes(operatorSelect.value);
+      subquery.hidden = operatorSelect.value !== 'IN subquery';
+      updateFilterValueInput();
+    });
+    row.append(makeField('Combine with previous', connectorSelect), makeField('Column', columnSelect), makeField('Operator', operatorSelect), makeField('Value', value), makeField('Subquery SELECT', subquery), remove);
+    document.getElementById('filter-rows').append(row);
+  }
+
+  function addColumnRow(containerId, role, direction = false) {
+    const row = document.createElement('div');
+    row.className = 'builder-row';
+    const columnSelect = makeSelect(qualifiedColumns().map(column => [column.label, column.label]));
+    columnSelect.dataset.role = 'schema-column';
+    row.append(makeField('Column', columnSelect));
+    if (direction) row.append(makeField('Direction', makeSelect([['ASC', 'Ascending'], ['DESC', 'Descending']])));
+    const remove = makeButton('Remove');
+    remove.addEventListener('click', () => row.remove());
+    row.append(remove);
+    document.getElementById(containerId).append(row);
+  }
+
+  function quoteSqlIdentifier(identifier) {
+    if (state.provider === 'MySql') return '`' + identifier.replaceAll('`', '``') + '`';
+    return '"' + identifier.replaceAll('"', '""') + '"';
+  }
+
+  function quoteSqlPath(identifier) {
+    return identifier.split('.').map(quoteSqlIdentifier).join('.');
+  }
+
+  function builderColumnSql(value) {
+    const parts = value.split('.');
+    const columnName = parts.pop();
+    return `${parts.map(quoteSqlIdentifier).join('.')}.${quoteSqlIdentifier(columnName)}`;
+  }
+
+  function buildBuilderQuery() {
+    const selectedColumns = Array.from(document.querySelectorAll('#select-columns input:checked')).map(input => builderColumnSql(input.value));
+    if (!selectedColumns.length) throw new Error('Select at least one result column.');
+    if (!state.table) throw new Error('Select a base table from the hierarchy first.');
+    const sql = [`SELECT ${selectedColumns.join(', ')}`, `FROM ${quoteSqlPath(state.table.tableName)}`];
+    for (const row of document.querySelectorAll('#join-rows .builder-row')) {
+      const [type, table, left, right] = Array.from(row.querySelectorAll('select'));
+      if (!table.value || !left.value || !right.value) throw new Error('Complete every join table and column.');
+      sql.push(`${type.value} ${quoteSqlPath(table.value)} ON ${quoteSqlPath(state.table.tableName)}.${quoteSqlIdentifier(left.value)} = ${quoteSqlPath(table.value)}.${quoteSqlIdentifier(right.value)}`);
+    }
+
+    const values = parseJsonObject('builder-parameters', 'Parameter values');
+    const where = [];
+    let parameterIndex = 0;
+    for (const [rowIndex, row] of Array.from(document.querySelectorAll('#filter-rows .builder-row')).entries()) {
+      const controls = row.querySelectorAll('select, input, textarea');
+      const [connector, column, operator, value, subquery] = controls;
+      if (!column.value) throw new Error('Choose a column for each filter.');
+      const expression = builderColumnSql(column.value);
+      const addCondition = condition => where.push(`${rowIndex === 0 ? '' : `${connector.value} `}${condition}`);
+      if (operator.value === 'IS NULL' || operator.value === 'IS NOT NULL') {
+        addCondition(`${expression} ${operator.value}`);
+      } else if (operator.value === 'IN subquery') {
+        const nestedQuery = subquery.value.trim();
+        if (!/^select\b/i.test(nestedQuery)) throw new Error('An IN subquery must start with SELECT.');
+        addCondition(`${expression} IN (${nestedQuery})`);
+      } else {
+        let filterValue = value.value;
+        if (!filterValue) throw new Error(`Enter a value for filter ${column.value}.`);
+        if (operator.value === 'IN') {
+          try { filterValue = JSON.parse(filterValue); } catch { throw new Error('IN filter values must be a JSON array.'); }
+          if (!Array.isArray(filterValue) || filterValue.length === 0) throw new Error('IN requires a non-empty JSON array.');
+          const parameters = filterValue.map(item => {
+            let name;
+            do { name = `filter${parameterIndex++}`; } while (Object.hasOwn(values, name));
+            values[name] = item;
+            return `:${name}`;
+          });
+          addCondition(`${expression} IN (${parameters.join(', ')})`);
+        } else {
+          let name;
+          do { name = `filter${parameterIndex++}`; } while (Object.hasOwn(values, name));
+          try { filterValue = JSON.parse(filterValue); } catch { }
+          values[name] = filterValue;
+          addCondition(`${expression} ${operator.value} :${name}`);
+        }
+      }
+    }
+    if (where.length) sql.push(`WHERE ${where.join(' ')}`);
+
+    const group = Array.from(document.querySelectorAll('#group-rows select[data-role="schema-column"]')).map(select => select.value).filter(Boolean);
+    if (group.length) sql.push(`GROUP BY ${group.map(builderColumnSql).join(', ')}`);
+    const orderRows = Array.from(document.querySelectorAll('#order-rows .builder-row'));
+    if (orderRows.length) {
+      const order = orderRows.map(row => {
+        const selects = row.querySelectorAll('select');
+        return `${builderColumnSql(selects[0].value)} ${selects[1].value}`;
+      });
+      sql.push(`ORDER BY ${order.join(', ')}`);
+    }
+    const limit = Number(document.getElementById('builder-limit').value) || 100;
+    if (limit < 1 || limit > 1000) throw new Error('Row limit must be between 1 and 1,000.');
+    if (state.provider === 'SqlServer') {
+      if (!orderRows.length) sql.push('ORDER BY (SELECT 1)');
+      sql.push(`OFFSET 0 ROWS FETCH NEXT ${limit} ROWS ONLY`);
+    } else {
+      sql.push(`LIMIT ${limit}`);
+    }
+    return { sql: sql.join('\n'), parameters: values };
+  }
+
+  async function runBuilderQuery() {
+    if (!state.database || !state.table) {
+      setStatus('Select a table from the hierarchy first.', 'error');
+      return;
+    }
+    const button = document.getElementById('run-builder');
+    button.disabled = true;
+    setStatus('Building and running read-only query…');
+    try {
+      const query = buildBuilderQuery();
+      const response = await api('/api/query', {
+        connection: state.connection,
+        databaseName: state.database.databaseName,
+        sql: query.sql,
+        parameters: query.parameters
+      });
+      renderResult(response);
+      if (!response.success) throw new Error(response.error || 'Query failed.');
+      setStatus(`Query completed: ${response.affectedRows} row(s) returned${response.isTruncated ? ' (result capped at 1,000 rows)' : ''}.`, 'success');
+    } catch (error) {
+      setStatus(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function clearCrudRows() {
+    document.getElementById('crud-value-rows').replaceChildren();
+    document.getElementById('crud-filter-rows').replaceChildren();
+  }
+
+  function updateOperationFields() {
+    const selected = operation.value;
+    const isSelect = selected === 'Select';
+    document.getElementById('select-builder-fields').hidden = !isSelect;
+    document.getElementById('crud-builder-fields').hidden = isSelect;
+    document.getElementById('crud-values-field').hidden = selected !== 'Insert' && selected !== 'Update';
+    document.getElementById('crud-filters-field').hidden = selected === 'Insert';
+    document.getElementById('builder-dry-run-label').hidden = isSelect;
+    document.getElementById('write-warning').hidden = isSelect || Boolean(state.config?.allowWriteOperations);
+    document.getElementById('run-builder').textContent = isSelect ? 'Run SELECT' : `Run ${selected.toUpperCase()}`;
+
+    if (!isSelect && state.table) {
+      const valueRows = document.getElementById('crud-value-rows');
+      const filterRows = document.getElementById('crud-filter-rows');
+      if ((selected === 'Insert' || selected === 'Update') && valueRows.childElementCount === 0) addCrudValueRow();
+      if ((selected === 'Update' || selected === 'Delete') && filterRows.childElementCount === 0) addCrudFilterRow();
+    }
+  }
+
+  function crudWritableColumns() {
+    return (state.table?.columns || []).filter(column => !column.isComputed && !column.isIdentity);
+  }
+
+  function addCrudValueRow() {
+    const row = document.createElement('div');
+    row.className = 'builder-row';
+    const columns = crudWritableColumns();
+    const columnSelect = makeSelect(columns.map(column => [column.columnName, `${column.columnName} · ${column.columnType || column.dataType}`]));
+    columnSelect.dataset.role = 'crud-value-column';
+    const value = document.createElement('input');
+    value.title = 'Enter a value directly. Text does not need JSON quotes.';
+    const updateValueInput = () => configureValueInput(value, getSchemaColumn(state.table.tableName, columnSelect.value));
+    updateValueInput();
+    columnSelect.addEventListener('change', updateValueInput);
+    const remove = makeButton('Remove');
+    remove.addEventListener('click', () => row.remove());
+    row.append(makeField('Column', columnSelect), makeField('New value', value), remove);
+    document.getElementById('crud-value-rows').append(row);
+  }
+
+  function addCrudFilterRow() {
+    const row = document.createElement('div');
+    row.className = 'builder-row';
+    const columns = (state.table?.columns || []).map(column => [column.columnName, `${column.columnName} · ${column.columnType || column.dataType}`]);
+    const columnSelect = makeSelect(columns);
+    columnSelect.dataset.role = 'crud-filter-column';
+    const operatorSelect = makeSelect([
+      ['Eq', 'Equals'], ['Neq', 'Not equal'], ['Gt', 'Greater than'], ['Gte', 'Greater than or equal'],
+      ['Lt', 'Less than'], ['Lte', 'Less than or equal'], ['Like', 'Like'], ['In', 'In list'],
+      ['IsNull', 'Is null'], ['IsNotNull', 'Is not null']
+    ]);
+    const value = document.createElement('input');
+    const updateFilterValueInput = () => {
+      configureValueInput(value, getSchemaColumn(state.table.tableName, columnSelect.value), operatorSelect.value === 'In' ? 'IN' : '');
+      if (operatorSelect.value === 'In') value.placeholder = 'Comma-separated values';
+    };
+    updateFilterValueInput();
+    const remove = makeButton('Remove');
+    remove.addEventListener('click', () => row.remove());
+    columnSelect.addEventListener('change', updateFilterValueInput);
+    operatorSelect.addEventListener('change', () => {
+      value.hidden = operatorSelect.value === 'IsNull' || operatorSelect.value === 'IsNotNull';
+      updateFilterValueInput();
+    });
+    row.append(makeField('Column', columnSelect), makeField('Operator', operatorSelect), makeField('Match value', value), remove);
+    document.getElementById('crud-filter-rows').append(row);
+  }
+
+  function parseCrudValue(raw, label) {
+    if (raw === '') throw new Error(`Enter a value for ${label}.`);
+    try { return JSON.parse(raw); }
+    catch { return raw; }
+  }
+
+  function buildCrudRequest() {
+    const request = {
+      connection: state.connection,
+      operation: operation.value,
+      databaseName: state.database.databaseName,
+      tableName: state.table.tableName,
+      dryRun: operation.value !== 'Select' && document.getElementById('dry-run').checked
+    };
+    if (operation.value === 'Insert' || operation.value === 'Update') {
+      const values = {};
+      const assignedColumns = new Set();
+      for (const row of document.querySelectorAll('#crud-value-rows .builder-row')) {
+        const column = row.querySelector('select').value;
+        const raw = row.querySelector('input').value;
+        if (!raw.trim()) continue;
+        const normalizedColumn = column.toLowerCase();
+        if (assignedColumns.has(normalizedColumn)) throw new Error(`Column '${column}' has more than one value.`);
+        assignedColumns.add(normalizedColumn);
+        values[column] = parseCrudValue(raw, column);
+      }
+      if (operation.value === 'Update' && Object.keys(values).length === 0) {
+        throw new Error('Add at least one column value to update.');
+      }
+      request.values = values;
+    }
+    if (operation.value !== 'Insert') {
+      const filters = [];
+      for (const row of document.querySelectorAll('#crud-filter-rows .builder-row')) {
+        const controls = row.querySelectorAll('select, input');
+        const [column, filterOperator, value] = controls;
+        const filter = { column: column.value, operator: filterOperator.value };
+        if (filterOperator.value !== 'IsNull' && filterOperator.value !== 'IsNotNull') {
+          const raw = value.value.trim();
+          if (filterOperator.value === 'In') {
+            const items = raw.split(',').map(item => item.trim()).filter(Boolean);
+            if (items.length === 0) throw new Error(`Enter one or more comma-separated values for '${column.value}'.`);
+            filter.value = items.map(item => parseCrudValue(item, column.value));
+          } else {
+            filter.value = parseCrudValue(raw, column.value);
+          }
+        }
+        filters.push(filter);
+      }
+      if ((operation.value === 'Update' || operation.value === 'Delete') && filters.length === 0) {
+        throw new Error(`${operation.value} requires at least one match filter.`);
+      }
+      if (filters.length) request.filters = filters;
+      if (operation.value === 'Select') request.limit = Number(document.getElementById('limit').value) || 100;
+    }
+    return request;
+  }
+
+  function parseJsonObject(id, label) {
+    let value;
+    try { value = JSON.parse(document.getElementById(id).value || '{}'); }
+    catch { throw new Error(`${label} must be valid JSON.`); }
+    if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error(`${label} must be a JSON object.`);
+    return value;
+  }
+
+  async function runSqlQuery() {
+    if (!state.database) {
+      setStatus('Select a database from the hierarchy first.', 'error');
+      return;
+    }
+    const runButton = document.getElementById('run-query');
+    runButton.disabled = true;
+    setStatus('Running read-only SQL query…');
+    try {
+      const parameters = parseJsonObject('sql-parameters', 'Parameters');
+      const response = await api('/api/query', {
+        connection: state.connection,
+        databaseName: state.database.databaseName,
+        sql: document.getElementById('sql-text').value,
+        parameters
+      });
+      renderResult(response);
+      if (!response.success) throw new Error(response.error || 'SQL query failed.');
+      setStatus(`Query completed: ${response.affectedRows} row(s) returned${response.isTruncated ? ' (result capped at 1,000 rows)' : ''}.`, 'success');
+    } catch (error) {
+      setStatus(error.message, 'error');
+    } finally {
+      runButton.disabled = false;
+    }
+  }
+
+  async function runOperation() {
+    if (!state.database || !state.table) {
+      setStatus('Select a table from the hierarchy first.', 'error');
+      return;
+    }
+    const runButton = document.getElementById('run-builder');
+    runButton.disabled = true;
+    setStatus('Running operation…');
+    try {
+      const request = buildCrudRequest();
+      const response = await api('/api/execute', request);
+      renderResult(response);
+      if (!response.success) throw new Error(response.error || 'Operation failed.');
+      setStatus(`${operation.value} completed successfully.`, 'success');
+    } catch (error) {
+      setStatus(error.message, 'error');
+    } finally {
+      runButton.disabled = false;
+    }
+  }
+
+  operation.addEventListener('change', updateOperationFields);
+  document.getElementById('refresh').addEventListener('click', refreshSchema);
+  document.getElementById('run-builder').addEventListener('click', () => {
+    if (operation.value === 'Select') runBuilderQuery();
+    else runOperation();
+  });
+  document.getElementById('add-crud-value').addEventListener('click', addCrudValueRow);
+  document.getElementById('add-crud-filter').addEventListener('click', addCrudFilterRow);
+  document.getElementById('run-query').addEventListener('click', runSqlQuery);
+  document.getElementById('add-join').addEventListener('click', addJoinRow);
+  document.getElementById('add-filter').addEventListener('click', addFilterRow);
+  document.getElementById('add-group').addEventListener('click', () => addColumnRow('group-rows', 'schema-column'));
+  document.getElementById('add-order').addEventListener('click', () => addColumnRow('order-rows', 'schema-column', true));
+  document.getElementById('base-table').addEventListener('change', () => {
+    state.table = databaseTables().find(table => table.tableName === document.getElementById('base-table').value) || null;
+    clearCrudRows();
+    document.getElementById('join-rows').replaceChildren();
+    document.getElementById('filter-rows').replaceChildren();
+    document.getElementById('group-rows').replaceChildren();
+    document.getElementById('order-rows').replaceChildren();
+    renderBuilder();
+  });
+  document.getElementById('builder-mode').addEventListener('click', () => showMode('builder'));
+  document.getElementById('sql-mode').addEventListener('click', () => showMode('sql'));
+  document.getElementById('table-details-mode').addEventListener('click', () => {
+    if (state.database && state.table) showTableDetails(state.database, state.table);
+  });
+  document.getElementById('er-diagram-mode').addEventListener('click', () => {
+    if (state.database) showErDiagram(state.database);
+  });
+  updateOperationFields();
+  document.getElementById('connection-select').addEventListener('change', async event => {
+    const selected = event.target.selectedOptions[0];
+    state.connection = selected.value;
+    state.provider = selected.dataset.provider || 'MySql';
+    state.database = null;
+    state.table = null;
+    state.schema = null;
+    workspace.hidden = true;
+    tree.replaceChildren();
+    document.getElementById('connection-label').textContent = `Connection: ${state.connection} · ${state.provider}`;
+    await refreshSchema();
+  });
+
+  api('/api/config').then(config => {
+    state.config = config;
+    const connectionSelect = document.getElementById('connection-select');
+    for (const connection of config.connections || []) {
+      const option = document.createElement('option');
+      option.value = connection.name;
+      option.textContent = `${connection.name} · ${connection.provider}`;
+      option.dataset.provider = connection.provider;
+      connectionSelect.append(option);
+    }
+    connectionSelect.value = config.defaultConnection;
+    state.connection = connectionSelect.value;
+    state.provider = connectionSelect.selectedOptions[0]?.dataset.provider || 'MySql';
+    connectionSelect.disabled = connectionSelect.options.length < 2;
+    document.getElementById('connection-label').textContent = `Connection: ${state.connection} · ${state.provider}`;
+    document.getElementById('write-warning').hidden = Boolean(config.allowWriteOperations) || operation.value === 'Select';
+    if (!config.allowWriteOperations) {
+      document.getElementById('dry-run').checked = true;
+      document.getElementById('dry-run').disabled = true;
+    }
+  }).catch(error => setStatus(error.message, 'error'));
+</script>
+</body>
+</html>
