@@ -7,4 +7,6 @@ public sealed class DatabaseSchema
     public string? DefaultCollation { get; set; }
     public List<TableSchema> Tables { get; set; } = [];
     public List<ViewSchema> Views { get; set; } = [];
+    public List<RoutineSchema> Procedures { get; set; } = [];
+    public List<RoutineSchema> Functions { get; set; } = [];
 }

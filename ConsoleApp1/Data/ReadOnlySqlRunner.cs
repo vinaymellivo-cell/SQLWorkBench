@@ -3,12 +3,34 @@ using System.Text;
 
 namespace ConsoleApp1;
 
-public sealed class SqlQueryService(EngineConfig config)
+/// <summary>
+/// Runs parameterized read-only SQL queries (SELECT / WITH) with row and timeout limits across all supported providers.
+/// </summary>
+public sealed class ReadOnlySqlRunner(EngineConfig config)
 {
     private const int MaximumReturnedRows = 1000;
     private const int CommandTimeoutSeconds = 15;
 
-    public EngineResult Execute(SqlQueryRequest request)
+    private static readonly HashSet<string> BlockedKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "INTO",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "REPLACE",
+        "CREATE",
+        "ALTER",
+        "DROP",
+        "TRUNCATE",
+        "EXEC",
+        "EXECUTE",
+        "CALL",
+        "GRANT",
+        "REVOKE"
+    };
+
+    public EngineResult RunQuery(SqlQueryRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -21,28 +43,27 @@ public sealed class SqlQueryService(EngineConfig config)
 
             (string sql, Dictionary<string, object?> parameters) = PrepareQuery(request.Sql, request.Parameters);
             string connectionString = config.ResolveConnectionString(request.Connection);
-            using DbConnection connection = ProviderConnectionFactory.CreateConnection(provider, connectionString, request.DatabaseName);
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+
+            using DbConnection connection = adapter.CreateConnection(connectionString, request.DatabaseName);
             connection.Open();
+
             if (provider == DatabaseProvider.MySql)
             {
-                using DbCommand readOnlyCommand = connection.CreateCommand();
-                readOnlyCommand.CommandText = "SET TRANSACTION READ ONLY";
-                readOnlyCommand.ExecuteNonQuery();
+                adapter.SetConnectionReadOnly(connection, transaction: null);
             }
 
             using DbTransaction transaction = connection.BeginTransaction();
             if (provider == DatabaseProvider.PostgreSql)
             {
-                using DbCommand readOnlyCommand = connection.CreateCommand();
-                readOnlyCommand.Transaction = transaction;
-                readOnlyCommand.CommandText = "SET TRANSACTION READ ONLY";
-                readOnlyCommand.ExecuteNonQuery();
+                adapter.SetConnectionReadOnly(connection, transaction);
             }
 
             using DbCommand command = connection.CreateCommand();
             command.CommandText = sql;
             command.Transaction = transaction;
             command.CommandTimeout = CommandTimeoutSeconds;
+
             foreach (KeyValuePair<string, object?> parameter in parameters)
             {
                 DbParameter dbParameter = command.CreateParameter();
@@ -69,7 +90,16 @@ public sealed class SqlQueryService(EngineConfig config)
                 truncated = rows.Count == MaximumReturnedRows && reader.Read();
             }
 
-            transaction.Commit();
+            // Roll back SQL Server read transactions as an extra safety net against side effects.
+            if (provider == DatabaseProvider.SqlServer)
+            {
+                transaction.Rollback();
+            }
+            else
+            {
+                transaction.Commit();
+            }
+
             return new EngineResult
             {
                 Success = true,
@@ -90,17 +120,7 @@ public sealed class SqlQueryService(EngineConfig config)
         }
     }
 
-    private void ValidateDatabase(string databaseName)
-    {
-        if (config.AllowedDatabases.Count > 0 &&
-            !config.AllowedDatabases.Contains(databaseName, StringComparer.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"Database '{databaseName}' is not in the configured AllowedDatabases list.");
-        }
-
-    }
-
-    private static (string Sql, Dictionary<string, object?> Parameters) PrepareQuery(
+    internal static (string Sql, Dictionary<string, object?> Parameters) PrepareQuery(
         string source,
         IReadOnlyDictionary<string, object?> suppliedParameters)
     {
@@ -117,9 +137,10 @@ public sealed class SqlQueryService(EngineConfig config)
         }
 
         string firstKeyword = GetFirstKeyword(sql);
-        if (!string.Equals(firstKeyword, "SELECT", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(firstKeyword, "SELECT", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(firstKeyword, "WITH", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("Only SELECT queries are supported. Subqueries are allowed.", nameof(source));
+            throw new ArgumentException("Only SELECT and WITH (CTE) read-only queries are supported.", nameof(source));
         }
 
         var parameterLookup = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -127,12 +148,16 @@ public sealed class SqlQueryService(EngineConfig config)
         {
             if (!IsParameterName(parameter.Key))
             {
-                throw new ArgumentException($"Invalid SQL parameter name '{parameter.Key}'. Use letters, digits, or underscores, starting with a letter or underscore.", nameof(suppliedParameters));
+                throw new ArgumentException(
+                    $"Invalid SQL parameter name '{parameter.Key}'. Use letters, digits, or underscores, starting with a letter or underscore.",
+                    nameof(suppliedParameters));
             }
 
             if (!parameterLookup.TryAdd(parameter.Key, parameter.Value))
             {
-                throw new ArgumentException($"SQL parameter '{parameter.Key}' was provided more than once.", nameof(suppliedParameters));
+                throw new ArgumentException(
+                    $"SQL parameter '{parameter.Key}' was provided more than once.",
+                    nameof(suppliedParameters));
             }
         }
 
@@ -140,6 +165,7 @@ public sealed class SqlQueryService(EngineConfig config)
         var referencedParameters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var keywords = new List<string>();
         char quote = '\0';
+        bool inBracketIdentifier = false;
         bool lineComment = false;
         bool blockComment = false;
 
@@ -163,6 +189,24 @@ public sealed class SqlQueryService(EngineConfig config)
                     translated.Append(next);
                     index++;
                     blockComment = false;
+                }
+                continue;
+            }
+
+            if (inBracketIdentifier)
+            {
+                translated.Append(current);
+                if (current == ']')
+                {
+                    if (next == ']')
+                    {
+                        translated.Append(next);
+                        index++;
+                    }
+                    else
+                    {
+                        inBracketIdentifier = false;
+                    }
                 }
                 continue;
             }
@@ -212,12 +256,26 @@ public sealed class SqlQueryService(EngineConfig config)
                 continue;
             }
 
+            if (current == '[')
+            {
+                inBracketIdentifier = true;
+                translated.Append(current);
+                continue;
+            }
+
             if (current == ';')
             {
                 throw new ArgumentException("Only one SQL statement is allowed.", nameof(source));
             }
 
-            if (current == ':' && next != ':' && next != '=' && IsIdentifierStart(next))
+            if (current == ':' && next == ':')
+            {
+                translated.Append("::");
+                index++;
+                continue;
+            }
+
+            if (current == ':' && next != '=' && IsIdentifierStart(next))
             {
                 int end = index + 2;
                 while (end < sql.Length && IsIdentifierPart(sql[end])) end++;
@@ -246,23 +304,58 @@ public sealed class SqlQueryService(EngineConfig config)
             translated.Append(current);
         }
 
-        if (quote != '\0' || blockComment)
+        if (quote != '\0' || blockComment || inBracketIdentifier)
         {
-            throw new ArgumentException("The SQL query contains an unterminated quoted value or comment.", nameof(source));
+            throw new ArgumentException("The SQL query contains an unterminated quoted value, identifier, or comment.", nameof(source));
         }
 
-        if (keywords.Contains("INTO", StringComparer.OrdinalIgnoreCase))
+        ValidateKeywordsAreReadOnly(keywords);
+
+        string[] unusedParameters = parameterLookup.Keys
+            .Except(referencedParameters, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (unusedParameters.Length > 0)
         {
-            throw new ArgumentException("SELECT INTO is not allowed in read-only queries.", nameof(source));
+            throw new ArgumentException(
+                $"SQL parameter(s) not used in the query: {string.Join(", ", unusedParameters)}.",
+                nameof(suppliedParameters));
+        }
+
+        return (translated.ToString(), parameterLookup);
+    }
+
+    private void ValidateDatabase(string databaseName)
+    {
+        if (config.AllowedDatabases.Count > 0 &&
+            !config.AllowedDatabases.Contains(databaseName, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Database '{databaseName}' is not in the configured AllowedDatabases list.");
+        }
+    }
+
+    private static void ValidateKeywordsAreReadOnly(IReadOnlyList<string> keywords)
+    {
+        if (!keywords.Contains("SELECT", StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Read-only queries must include a SELECT clause.");
+        }
+
+        foreach (string keyword in keywords)
+        {
+            if (BlockedKeywords.Contains(keyword))
+            {
+                throw new ArgumentException($"Keyword '{keyword.ToUpperInvariant()}' is not allowed in read-only queries.");
+            }
         }
 
         for (int index = 0; index < keywords.Count; index++)
         {
             if (string.Equals(keywords[index], "FOR", StringComparison.OrdinalIgnoreCase) &&
                 index + 1 < keywords.Count &&
-                string.Equals(keywords[index + 1], "UPDATE", StringComparison.OrdinalIgnoreCase))
+                (string.Equals(keywords[index + 1], "UPDATE", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(keywords[index + 1], "SHARE", StringComparison.OrdinalIgnoreCase)))
             {
-                throw new ArgumentException("Locking reads are not allowed in read-only queries.", nameof(source));
+                throw new ArgumentException("Locking reads are not allowed in read-only queries.");
             }
 
             if (string.Equals(keywords[index], "LOCK", StringComparison.OrdinalIgnoreCase) &&
@@ -271,19 +364,9 @@ public sealed class SqlQueryService(EngineConfig config)
                 string.Equals(keywords[index + 2], "SHARE", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(keywords[index + 3], "MODE", StringComparison.OrdinalIgnoreCase))
             {
-                throw new ArgumentException("Locking reads are not allowed in read-only queries.", nameof(source));
+                throw new ArgumentException("Locking reads are not allowed in read-only queries.");
             }
         }
-
-        string[] unusedParameters = parameterLookup.Keys
-            .Except(referencedParameters, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (unusedParameters.Length > 0)
-        {
-            throw new ArgumentException($"SQL parameter(s) not used in the query: {string.Join(", ", unusedParameters)}.", nameof(suppliedParameters));
-        }
-
-        return (translated.ToString(), parameterLookup);
     }
 
     private static string GetFirstKeyword(string sql)

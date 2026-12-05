@@ -1,19 +1,24 @@
-using MySql.Data.MySqlClient;
+using System.Data.Common;
 
 namespace ConsoleApp1;
 
-internal sealed class UpdateOperationHandler(DatabaseCrudService crudService) : IEngineOperationHandler
+/// <summary>
+/// Handles Update row operations across all supported database providers.
+/// </summary>
+internal sealed class UpdateRowsHandler(TableDataService tableDataService) : IEngineOperationHandler
 {
     public EngineResult Handle(
         EngineRequest request,
+        DatabaseProvider provider,
         string connectionString,
         string? databaseName,
-        MySqlConnection? existingConnection,
-        MySqlTransaction? transaction)
+        DbConnection? existingConnection,
+        DbTransaction? transaction)
     {
         IReadOnlyDictionary<string, object?> values = request.Values
             ?? throw new ArgumentException("Values are required for update operations.");
-        DatabaseOperationResult result = crudService.Update(
+        DatabaseOperationResult result = tableDataService.UpdateRows(
+            provider,
             connectionString,
             databaseName!,
             request.TableName!,

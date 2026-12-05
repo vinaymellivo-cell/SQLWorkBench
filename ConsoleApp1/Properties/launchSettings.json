@@ -2,11 +2,12 @@
   "profiles": {
     "ConsoleApp1": {
       "commandName": "Project",
+      "commandLineArgs": "--web",
       "launchBrowser": true,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "https://localhost:59985;http://localhost:59986"
+      "applicationUrl": "https://localhost:52916;http://localhost:52917"
     }
   }
 }

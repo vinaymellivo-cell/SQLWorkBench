@@ -1,25 +1,23 @@
-using MySql.Data.MySqlClient;
+using System.Data.Common;
 
 namespace ConsoleApp1;
 
-internal sealed class InsertOperationHandler : IEngineOperationHandler
+/// <summary>
+/// Handles Insert row operations across all supported database providers.
+/// </summary>
+internal sealed class InsertRowHandler(TableDataService tableDataService) : IEngineOperationHandler
 {
-    private readonly DatabaseCrudService _crudService;
-
-    public InsertOperationHandler(DatabaseCrudService crudService)
-    {
-        _crudService = crudService;
-    }
-
     public EngineResult Handle(
         EngineRequest request,
+        DatabaseProvider provider,
         string connectionString,
         string? databaseName,
-        MySqlConnection? existingConnection,
-        MySqlTransaction? transaction)
+        DbConnection? existingConnection,
+        DbTransaction? transaction)
     {
         IReadOnlyDictionary<string, object?> values = request.Values ?? new Dictionary<string, object?>();
-        DatabaseOperationResult result = _crudService.Insert(
+        DatabaseOperationResult result = tableDataService.InsertRow(
+            provider,
             connectionString,
             databaseName!,
             request.TableName!,

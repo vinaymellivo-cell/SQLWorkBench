@@ -1,19 +1,23 @@
 using System.Collections;
+using System.Data.Common;
 using System.Text;
-using MySql.Data.MySqlClient;
 
 namespace ConsoleApp1;
 
-public sealed class DatabaseCrudService
+/// <summary>
+/// Runs schema-validated SELECT, INSERT, UPDATE, and DELETE operations on any supported database provider.
+/// </summary>
+public sealed class TableDataService
 {
-    private readonly ISchemaMetadataProvider _metadataProvider;
+    private readonly ISchemaCache _schemaCache;
 
-    public DatabaseCrudService(ISchemaMetadataProvider? metadataProvider = null)
+    public TableDataService(ISchemaCache? schemaCache = null)
     {
-        _metadataProvider = metadataProvider ?? new CachedSchemaMetadataProvider();
+        _schemaCache = schemaCache ?? new SchemaCache();
     }
 
-    public DatabaseOperationResult Select(
+    public DatabaseOperationResult ReadRows(
+        DatabaseProvider provider,
         string connectionString,
         string databaseName,
         string tableName,
@@ -23,10 +27,10 @@ public sealed class DatabaseCrudService
         int? limit = null,
         int? offset = null,
         bool dryRun = false,
-        MySqlConnection? existingConnection = null,
-        MySqlTransaction? transaction = null)
+        DbConnection? existingConnection = null,
+        DbTransaction? transaction = null)
     {
-        ValidateTargetDatabase(databaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
         if (limit.HasValue)
         {
             ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit.Value, 0);
@@ -41,48 +45,36 @@ public sealed class DatabaseCrudService
             }
         }
 
-        TableSchema table = _metadataProvider.GetTableSchema(connectionString, databaseName, tableName);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, databaseName, tableName);
         Dictionary<string, ColumnSchema> columnLookup = BuildColumnLookup(table.Columns);
 
         List<string> selectedColumns = ResolveSelectedColumns(columns, table.Columns, columnLookup);
-        List<ResolvedFilter> resolvedFilters = ResolveFilters(filters, columnLookup);
+        List<ResolvedFilter> resolvedFilters = ResolveFilters(adapter, filters, columnLookup);
         List<(string ColumnName, bool Descending)> resolvedOrderBy = ResolveOrderBy(orderBy, columnLookup);
 
-        var commandText = new StringBuilder("SELECT ");
-        commandText.Append(string.Join(", ", selectedColumns.Select(QuoteIdentifier)))
+        var sql = new StringBuilder("SELECT ");
+        sql.Append(string.Join(", ", selectedColumns.Select(adapter.QuoteName)))
             .Append(" FROM ")
-            .Append(QuoteIdentifier(table.TableName));
+            .Append(adapter.QuoteTableName(table.TableName));
 
-        var parameters = new List<MySqlParameter>();
+        var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         int parameterIndex = 0;
 
         if (resolvedFilters.Count > 0)
         {
-            AppendFilters(commandText, parameters, resolvedFilters, ref parameterIndex);
+            AppendFilters(adapter, sql, parameters, resolvedFilters, ref parameterIndex);
         }
 
         if (resolvedOrderBy.Count > 0)
         {
-            commandText.Append(" ORDER BY ")
+            sql.Append(" ORDER BY ")
                 .Append(string.Join(", ", resolvedOrderBy.Select(
-                    clause => QuoteIdentifier(clause.ColumnName) + (clause.Descending ? " DESC" : " ASC"))));
+                    clause => adapter.QuoteName(clause.ColumnName) + (clause.Descending ? " DESC" : " ASC"))));
         }
 
-        if (limit.HasValue)
-        {
-            string limitParam = "@limit";
-            commandText.Append(" LIMIT ").Append(limitParam);
-            parameters.Add(CreateParameter(limitParam, limit.Value));
-        }
-
-        if (offset.HasValue)
-        {
-            string offsetParam = "@offset";
-            commandText.Append(" OFFSET ").Append(offsetParam);
-            parameters.Add(CreateParameter(offsetParam, offset.Value));
-        }
-
-        GeneratedSqlCommand generatedSql = BuildGeneratedSql(commandText.ToString(), parameters);
+        adapter.AddRowLimitSql(sql, parameters, limit, offset, resolvedOrderBy.Count > 0);
+        GeneratedSqlCommand generatedSql = BuildGeneratedSql(sql.ToString(), parameters);
         if (dryRun)
         {
             return new DatabaseOperationResult
@@ -93,13 +85,14 @@ public sealed class DatabaseCrudService
         }
 
         return ExecuteWithConnection(
+            adapter,
             connectionString,
             databaseName,
             existingConnection,
             connection =>
             {
-                using var command = CreateCommand(commandText.ToString(), connection, transaction, parameters);
-                using var reader = command.ExecuteReader();
+                using DbCommand command = CreateCommand(generatedSql.Sql, connection, transaction, parameters);
+                using DbDataReader reader = command.ExecuteReader();
 
                 var rows = new List<Dictionary<string, object?>>();
                 while (reader.Read())
@@ -122,30 +115,38 @@ public sealed class DatabaseCrudService
             });
     }
 
-    public DatabaseOperationResult Insert(
+    public DatabaseOperationResult InsertRow(
+        DatabaseProvider provider,
         string connectionString,
         string databaseName,
         string tableName,
         IReadOnlyDictionary<string, object?> values,
         bool dryRun = false,
-        MySqlConnection? existingConnection = null,
-        MySqlTransaction? transaction = null)
+        DbConnection? existingConnection = null,
+        DbTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(values);
-        ValidateTargetDatabase(databaseName);
-        ValidateWritableDatabase(databaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
 
-        TableSchema table = _metadataProvider.GetTableSchema(connectionString, databaseName, tableName);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        ValidateWritableDatabase(adapter, databaseName);
+
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, databaseName, tableName);
         Dictionary<string, ColumnSchema> columnLookup = BuildColumnLookup(table.Columns);
         Dictionary<string, object?> resolvedValues = ValidateValues(
+            adapter,
             values,
             columnLookup,
-            allowGenerated: false,
-            allowAutoIncrementNull: true);
+            allowIdentityNull: true);
+
+        // Omit null values for identity columns so the database generates them automatically.
+        List<KeyValuePair<string, object?>> insertEntries = resolvedValues
+            .Where(entry => !(columnLookup[entry.Key].IsIdentity && entry.Value == null))
+            .ToList();
 
         foreach (ColumnSchema column in table.Columns)
         {
-            if (!resolvedValues.ContainsKey(column.ColumnName) &&
+            if (!insertEntries.Any(entry => string.Equals(entry.Key, column.ColumnName, StringComparison.OrdinalIgnoreCase)) &&
                 !column.IsNullable &&
                 column.DefaultValue == null &&
                 !column.IsIdentity &&
@@ -157,37 +158,36 @@ public sealed class DatabaseCrudService
             }
         }
 
-        var commandText = new StringBuilder();
-        commandText.Append("INSERT INTO ").Append(QuoteIdentifier(table.TableName));
-        var parameters = new List<MySqlParameter>();
+        var sql = new StringBuilder("INSERT INTO ");
+        sql.Append(adapter.QuoteTableName(table.TableName));
+        var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        if (resolvedValues.Count == 0)
+        if (insertEntries.Count == 0)
         {
-            commandText.Append(" () VALUES ()");
+            sql.Append(adapter.BuildEmptyInsertClause());
         }
         else
         {
-            string[] columns = resolvedValues.Keys.ToArray();
-            commandText.Append(" (")
-                .Append(string.Join(", ", columns.Select(QuoteIdentifier)))
+            sql.Append(" (")
+                .Append(string.Join(", ", insertEntries.Select(entry => adapter.QuoteName(entry.Key))))
                 .Append(") VALUES (");
 
-            for (int i = 0; i < columns.Length; i++)
+            for (int i = 0; i < insertEntries.Count; i++)
             {
                 if (i > 0)
                 {
-                    commandText.Append(", ");
+                    sql.Append(", ");
                 }
 
-                string parameterName = "@value" + i;
-                commandText.Append(parameterName);
-                parameters.Add(CreateParameter(parameterName, resolvedValues[columns[i]]));
+                string parameterName = "value" + i;
+                sql.Append('@').Append(parameterName);
+                parameters[parameterName] = insertEntries[i].Value;
             }
 
-            commandText.Append(')');
+            sql.Append(')');
         }
 
-        GeneratedSqlCommand generatedSql = BuildGeneratedSql(commandText.ToString(), parameters);
+        GeneratedSqlCommand generatedSql = BuildGeneratedSql(sql.ToString(), parameters);
         if (dryRun)
         {
             return new DatabaseOperationResult
@@ -197,17 +197,14 @@ public sealed class DatabaseCrudService
         }
 
         return ExecuteWithConnection(
+            adapter,
             connectionString,
             databaseName,
             existingConnection,
             connection =>
             {
-                using var command = CreateCommand(commandText.ToString(), connection, transaction, parameters);
-                int affectedRows = command.ExecuteNonQuery();
-                long? insertedId = command.LastInsertedId > 0 && table.Columns.Any(column => column.IsIdentity)
-                    ? command.LastInsertedId
-                    : null;
-
+                using DbCommand command = CreateCommand(generatedSql.Sql, connection, transaction, parameters);
+                (int affectedRows, long? insertedId) = adapter.ExecuteInsert(command, table);
                 return new DatabaseOperationResult
                 {
                     AffectedRows = affectedRows,
@@ -217,17 +214,19 @@ public sealed class DatabaseCrudService
             });
     }
 
-    public DatabaseOperationResult Update(
+    public DatabaseOperationResult UpdateRows(
+        DatabaseProvider provider,
         string connectionString,
         string databaseName,
         string tableName,
         IReadOnlyDictionary<string, object?> values,
         IReadOnlyDictionary<string, object?> criteria,
         bool dryRun = false,
-        MySqlConnection? existingConnection = null,
-        MySqlTransaction? transaction = null)
+        DbConnection? existingConnection = null,
+        DbTransaction? transaction = null)
     {
-        return Update(
+        return UpdateRows(
+            provider,
             connectionString,
             databaseName,
             tableName,
@@ -238,53 +237,56 @@ public sealed class DatabaseCrudService
             transaction);
     }
 
-    public DatabaseOperationResult Update(
+    public DatabaseOperationResult UpdateRows(
+        DatabaseProvider provider,
         string connectionString,
         string databaseName,
         string tableName,
         IReadOnlyDictionary<string, object?> values,
         IReadOnlyList<QueryFilter> filters,
         bool dryRun = false,
-        MySqlConnection? existingConnection = null,
-        MySqlTransaction? transaction = null)
+        DbConnection? existingConnection = null,
+        DbTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(values);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
         ValidateFiltersRequired(filters);
-        ValidateTargetDatabase(databaseName);
-        ValidateWritableDatabase(databaseName);
         if (values.Count == 0)
         {
             throw new ArgumentException("At least one column value is required for update.", nameof(values));
         }
 
-        TableSchema table = _metadataProvider.GetTableSchema(connectionString, databaseName, tableName);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        ValidateWritableDatabase(adapter, databaseName);
+
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, databaseName, tableName);
         Dictionary<string, ColumnSchema> columnLookup = BuildColumnLookup(table.Columns);
         Dictionary<string, object?> resolvedValues = ValidateValues(
+            adapter,
             values,
             columnLookup,
-            allowGenerated: false,
-            allowAutoIncrementNull: false);
-        List<ResolvedFilter> resolvedFilters = ResolveFilters(filters, columnLookup);
+            allowIdentityNull: false);
+        List<ResolvedFilter> resolvedFilters = ResolveFilters(adapter, filters, columnLookup);
 
-        var commandText = new StringBuilder("UPDATE ");
-        commandText.Append(QuoteIdentifier(table.TableName)).Append(" SET ");
-        var parameters = new List<MySqlParameter>();
+        var sql = new StringBuilder("UPDATE ");
+        sql.Append(adapter.QuoteTableName(table.TableName)).Append(" SET ");
+        var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         int parameterIndex = 0;
 
-        foreach (KeyValuePair<string, object?> value in resolvedValues)
+        foreach (KeyValuePair<string, object?> entry in resolvedValues)
         {
             if (parameterIndex > 0)
             {
-                commandText.Append(", ");
+                sql.Append(", ");
             }
 
-            string parameterName = "@value" + parameterIndex++;
-            commandText.Append(QuoteIdentifier(value.Key)).Append(" = ").Append(parameterName);
-            parameters.Add(CreateParameter(parameterName, value.Value));
+            string parameterName = "value" + parameterIndex++;
+            sql.Append(adapter.QuoteName(entry.Key)).Append(" = @").Append(parameterName);
+            parameters[parameterName] = entry.Value;
         }
 
-        AppendFilters(commandText, parameters, resolvedFilters, ref parameterIndex);
-        GeneratedSqlCommand generatedSql = BuildGeneratedSql(commandText.ToString(), parameters);
+        AppendFilters(adapter, sql, parameters, resolvedFilters, ref parameterIndex);
+        GeneratedSqlCommand generatedSql = BuildGeneratedSql(sql.ToString(), parameters);
         if (dryRun)
         {
             return new DatabaseOperationResult
@@ -294,12 +296,13 @@ public sealed class DatabaseCrudService
         }
 
         return ExecuteWithConnection(
+            adapter,
             connectionString,
             databaseName,
             existingConnection,
             connection =>
             {
-                using var command = CreateCommand(commandText.ToString(), connection, transaction, parameters);
+                using DbCommand command = CreateCommand(generatedSql.Sql, connection, transaction, parameters);
                 return new DatabaseOperationResult
                 {
                     AffectedRows = command.ExecuteNonQuery(),
@@ -308,16 +311,18 @@ public sealed class DatabaseCrudService
             });
     }
 
-    public DatabaseOperationResult Delete(
+    public DatabaseOperationResult DeleteRows(
+        DatabaseProvider provider,
         string connectionString,
         string databaseName,
         string tableName,
         IReadOnlyDictionary<string, object?> criteria,
         bool dryRun = false,
-        MySqlConnection? existingConnection = null,
-        MySqlTransaction? transaction = null)
+        DbConnection? existingConnection = null,
+        DbTransaction? transaction = null)
     {
-        return Delete(
+        return DeleteRows(
+            provider,
             connectionString,
             databaseName,
             tableName,
@@ -327,30 +332,33 @@ public sealed class DatabaseCrudService
             transaction);
     }
 
-    public DatabaseOperationResult Delete(
+    public DatabaseOperationResult DeleteRows(
+        DatabaseProvider provider,
         string connectionString,
         string databaseName,
         string tableName,
         IReadOnlyList<QueryFilter> filters,
         bool dryRun = false,
-        MySqlConnection? existingConnection = null,
-        MySqlTransaction? transaction = null)
+        DbConnection? existingConnection = null,
+        DbTransaction? transaction = null)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
         ValidateFiltersRequired(filters);
-        ValidateTargetDatabase(databaseName);
-        ValidateWritableDatabase(databaseName);
 
-        TableSchema table = _metadataProvider.GetTableSchema(connectionString, databaseName, tableName);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        ValidateWritableDatabase(adapter, databaseName);
+
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, databaseName, tableName);
         Dictionary<string, ColumnSchema> columnLookup = BuildColumnLookup(table.Columns);
-        List<ResolvedFilter> resolvedFilters = ResolveFilters(filters, columnLookup);
+        List<ResolvedFilter> resolvedFilters = ResolveFilters(adapter, filters, columnLookup);
 
-        var commandText = new StringBuilder("DELETE FROM ");
-        commandText.Append(QuoteIdentifier(table.TableName));
-        var parameters = new List<MySqlParameter>();
+        var sql = new StringBuilder("DELETE FROM ");
+        sql.Append(adapter.QuoteTableName(table.TableName));
+        var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         int parameterIndex = 0;
-        AppendFilters(commandText, parameters, resolvedFilters, ref parameterIndex);
+        AppendFilters(adapter, sql, parameters, resolvedFilters, ref parameterIndex);
 
-        GeneratedSqlCommand generatedSql = BuildGeneratedSql(commandText.ToString(), parameters);
+        GeneratedSqlCommand generatedSql = BuildGeneratedSql(sql.ToString(), parameters);
         if (dryRun)
         {
             return new DatabaseOperationResult
@@ -360,12 +368,13 @@ public sealed class DatabaseCrudService
         }
 
         return ExecuteWithConnection(
+            adapter,
             connectionString,
             databaseName,
             existingConnection,
             connection =>
             {
-                using var command = CreateCommand(commandText.ToString(), connection, transaction, parameters);
+                using DbCommand command = CreateCommand(generatedSql.Sql, connection, transaction, parameters);
                 return new DatabaseOperationResult
                 {
                     AffectedRows = command.ExecuteNonQuery(),
@@ -374,63 +383,56 @@ public sealed class DatabaseCrudService
             });
     }
 
-    internal static MySqlConnection CreateDatabaseConnection(string connectionString, string databaseName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        ValidateTargetDatabase(databaseName);
-
-        var builder = new MySqlConnectionStringBuilder(connectionString)
-        {
-            Database = databaseName
-        };
-        return new MySqlConnection(builder.ConnectionString);
-    }
-
     private static DatabaseOperationResult ExecuteWithConnection(
+        IDatabaseAdapter adapter,
         string connectionString,
         string databaseName,
-        MySqlConnection? existingConnection,
-        Func<MySqlConnection, DatabaseOperationResult> action)
+        DbConnection? existingConnection,
+        Func<DbConnection, DatabaseOperationResult> action)
     {
         if (existingConnection != null)
         {
             return action(existingConnection);
         }
 
-        using MySqlConnection connection = CreateDatabaseConnection(connectionString, databaseName);
+        using DbConnection connection = adapter.CreateConnection(connectionString, databaseName);
         connection.Open();
         return action(connection);
     }
 
-    private static MySqlCommand CreateCommand(
+    private static DbCommand CreateCommand(
         string sql,
-        MySqlConnection connection,
-        MySqlTransaction? transaction,
-        IReadOnlyList<MySqlParameter> parameters)
+        DbConnection connection,
+        DbTransaction? transaction,
+        IReadOnlyDictionary<string, object?> parameters)
     {
-        var command = new MySqlCommand(sql, connection, transaction);
-        command.Parameters.AddRange(parameters.ToArray());
+        DbCommand command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Transaction = transaction;
+
+        foreach (KeyValuePair<string, object?> entry in parameters)
+        {
+            DbParameter parameter = command.CreateParameter();
+            parameter.ParameterName = entry.Key.StartsWith('@') ? entry.Key : "@" + entry.Key;
+            parameter.Value = entry.Value ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
         return command;
     }
 
-    private static void ValidateTargetDatabase(string databaseName)
+    private static void ValidateWritableDatabase(IDatabaseAdapter adapter, string databaseName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
-
-    }
-
-    private static void ValidateWritableDatabase(string databaseName)
-    {
-        if (MySqlSystemDatabases.Contains(databaseName))
+        if (adapter.IsSystemDatabase(databaseName))
         {
-            throw new ArgumentException("Write operations against MySQL system databases are not allowed.", nameof(databaseName));
+            throw new ArgumentException(
+                $"Write operations against {adapter.Provider} system database '{databaseName}' are not allowed.",
+                nameof(databaseName));
         }
     }
 
-    private static Dictionary<string, ColumnSchema> BuildColumnLookup(IReadOnlyList<ColumnSchema> columns)
-    {
-        return columns.ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
-    }
+    private static Dictionary<string, ColumnSchema> BuildColumnLookup(IReadOnlyList<ColumnSchema> columns) =>
+        columns.ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
 
     private static List<string> ResolveSelectedColumns(
         IReadOnlyList<string>? requestedColumns,
@@ -487,19 +489,16 @@ public sealed class DatabaseCrudService
             throw new ArgumentException("Update and delete operations require at least one match criterion.", nameof(criteria));
         }
 
-        var filters = new List<QueryFilter>(criteria.Count);
-        foreach (KeyValuePair<string, object?> criterion in criteria)
+        return criteria.Select(criterion =>
         {
             object? normalized = JsonValueNormalizer.Normalize(criterion.Value);
-            filters.Add(new QueryFilter
+            return new QueryFilter
             {
                 Column = criterion.Key,
                 Operator = normalized is null or DBNull ? FilterOperator.IsNull : FilterOperator.Eq,
                 Value = normalized
-            });
-        }
-
-        return filters;
+            };
+        }).ToList();
     }
 
     private static void ValidateFiltersRequired(IReadOnlyList<QueryFilter>? filters)
@@ -512,6 +511,7 @@ public sealed class DatabaseCrudService
     }
 
     private static List<ResolvedFilter> ResolveFilters(
+        IDatabaseAdapter adapter,
         IReadOnlyList<QueryFilter>? filters,
         IReadOnlyDictionary<string, ColumnSchema> columnLookup)
     {
@@ -528,7 +528,7 @@ public sealed class DatabaseCrudService
                 throw new ArgumentException($"Filter column '{filter.Column}' does not exist in the target table.");
             }
 
-            object? normalizedValue = JsonValueNormalizer.Normalize(filter.Value);
+            object? normalizedValue = adapter.ConvertValueForColumn(filter.Value, column);
             if (normalizedValue is DBNull)
             {
                 normalizedValue = null;
@@ -562,7 +562,7 @@ public sealed class DatabaseCrudService
                     var items = new List<object?>();
                     foreach (object? item in enumerable)
                     {
-                        object? normalizedItem = JsonValueNormalizer.Normalize(item);
+                        object? normalizedItem = adapter.ConvertValueForColumn(item, column);
                         if (normalizedItem is null or DBNull)
                         {
                             throw new ArgumentException($"Filter on '{column.ColumnName}' with operator 'In' cannot contain NULL values.");
@@ -601,31 +601,31 @@ public sealed class DatabaseCrudService
     }
 
     private static Dictionary<string, object?> ValidateValues(
+        IDatabaseAdapter adapter,
         IReadOnlyDictionary<string, object?> suppliedValues,
         IReadOnlyDictionary<string, ColumnSchema> columnLookup,
-        bool allowGenerated,
-        bool allowAutoIncrementNull)
+        bool allowIdentityNull)
     {
         var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (KeyValuePair<string, object?> value in suppliedValues)
+        foreach (KeyValuePair<string, object?> entry in suppliedValues)
         {
-            if (string.IsNullOrWhiteSpace(value.Key) || !columnLookup.TryGetValue(value.Key, out ColumnSchema? column))
+            if (string.IsNullOrWhiteSpace(entry.Key) || !columnLookup.TryGetValue(entry.Key, out ColumnSchema? column))
             {
-                throw new ArgumentException($"Column '{value.Key}' does not exist in the target table.");
+                throw new ArgumentException($"Column '{entry.Key}' does not exist in the target table.");
             }
 
-            if (!allowGenerated && column.IsComputed)
-            {
-                throw new ArgumentException($"Generated column '{column.ColumnName}' cannot be written directly.");
-            }
-
-            object? normalizedValue = JsonValueNormalizer.Normalize(value.Value);
+            object? normalizedValue = adapter.ConvertValueForColumn(entry.Value, column);
             bool isNullValue = normalizedValue is null or DBNull;
+
+            if (column.IsComputed || (column.IsIdentity && !(allowIdentityNull && isNullValue)))
+            {
+                throw new ArgumentException($"Column '{column.ColumnName}' is generated by the database and cannot be assigned.");
+            }
+
             if (isNullValue &&
                 !column.IsNullable &&
-                !(allowAutoIncrementNull && column.IsIdentity) &&
-                !column.IsComputed)
+                !(allowIdentityNull && column.IsIdentity))
             {
                 throw new ArgumentException($"Column '{column.ColumnName}' does not allow NULL.");
             }
@@ -640,46 +640,50 @@ public sealed class DatabaseCrudService
     }
 
     private static void AppendFilters(
-        StringBuilder commandText,
-        ICollection<MySqlParameter> parameters,
+        IDatabaseAdapter adapter,
+        StringBuilder sql,
+        IDictionary<string, object?> parameters,
         IReadOnlyList<ResolvedFilter> filters,
         ref int parameterIndex)
     {
-        commandText.Append(" WHERE ");
+        sql.Append(" WHERE ");
 
         for (int i = 0; i < filters.Count; i++)
         {
             if (i > 0)
             {
-                commandText.Append(" AND ");
+                sql.Append(" AND ");
             }
 
             ResolvedFilter filter = filters[i];
-            commandText.Append(QuoteIdentifier(filter.ColumnName));
+            sql.Append(adapter.QuoteName(filter.ColumnName));
 
             switch (filter.Operator)
             {
                 case FilterOperator.IsNull:
-                    commandText.Append(" IS NULL");
+                    sql.Append(" IS NULL");
                     break;
+
                 case FilterOperator.IsNotNull:
-                    commandText.Append(" IS NOT NULL");
+                    sql.Append(" IS NOT NULL");
                     break;
+
                 case FilterOperator.In:
-                    commandText.Append(" IN (");
+                    sql.Append(" IN (");
                     for (int itemIndex = 0; itemIndex < filter.InValues!.Count; itemIndex++)
                     {
                         if (itemIndex > 0)
                         {
-                            commandText.Append(", ");
+                            sql.Append(", ");
                         }
 
-                        string inParam = "@filter" + parameterIndex++;
-                        commandText.Append(inParam);
-                        parameters.Add(CreateParameter(inParam, filter.InValues[itemIndex]));
+                        string inParam = "filter" + parameterIndex++;
+                        sql.Append('@').Append(inParam);
+                        parameters[inParam] = filter.InValues[itemIndex];
                     }
-                    commandText.Append(')');
+                    sql.Append(')');
                     break;
+
                 default:
                     string sqlOperator = filter.Operator switch
                     {
@@ -692,37 +696,30 @@ public sealed class DatabaseCrudService
                         FilterOperator.Like => " LIKE ",
                         _ => throw new ArgumentOutOfRangeException(nameof(filters), filter.Operator, "Unsupported filter operator.")
                     };
-                    string paramName = "@filter" + parameterIndex++;
-                    commandText.Append(sqlOperator).Append(paramName);
-                    parameters.Add(CreateParameter(paramName, filter.Value));
+                    string paramName = "filter" + parameterIndex++;
+                    sql.Append(sqlOperator).Append('@').Append(paramName);
+                    parameters[paramName] = filter.Value;
                     break;
             }
         }
     }
 
-    private static GeneratedSqlCommand BuildGeneratedSql(string sql, IReadOnlyList<MySqlParameter> parameters)
+    private static GeneratedSqlCommand BuildGeneratedSql(
+        string sql,
+        IReadOnlyDictionary<string, object?> parameters)
     {
-        var parameterValues = new Dictionary<string, object?>(parameters.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (MySqlParameter parameter in parameters)
+        var formatted = new Dictionary<string, object?>(parameters.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, object?> parameter in parameters)
         {
-            parameterValues[parameter.ParameterName] = parameter.Value == DBNull.Value ? null : parameter.Value;
+            string key = parameter.Key.StartsWith('@') ? parameter.Key : "@" + parameter.Key;
+            formatted[key] = parameter.Value == DBNull.Value ? null : parameter.Value;
         }
 
         return new GeneratedSqlCommand
         {
             Sql = sql,
-            Parameters = parameterValues
+            Parameters = formatted
         };
-    }
-
-    private static MySqlParameter CreateParameter(string name, object? value)
-    {
-        return new MySqlParameter(name, value ?? DBNull.Value);
-    }
-
-    private static string QuoteIdentifier(string identifier)
-    {
-        return "`" + identifier.Replace("`", "``", StringComparison.Ordinal) + "`";
     }
 
     private sealed record ResolvedFilter(

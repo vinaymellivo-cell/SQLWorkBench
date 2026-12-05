@@ -1,26 +1,26 @@
-using MySql.Data.MySqlClient;
+using System.Data.Common;
 
 namespace ConsoleApp1;
 
-internal sealed class SelectOperationHandler(DatabaseCrudService crudService, EngineConfig config) : IEngineOperationHandler
+/// <summary>
+/// Handles Delete row operations across all supported database providers.
+/// </summary>
+internal sealed class DeleteRowsHandler(TableDataService tableDataService) : IEngineOperationHandler
 {
     public EngineResult Handle(
         EngineRequest request,
+        DatabaseProvider provider,
         string connectionString,
         string? databaseName,
-        MySqlConnection? existingConnection,
-        MySqlTransaction? transaction)
+        DbConnection? existingConnection,
+        DbTransaction? transaction)
     {
-        int? limit = request.Limit ?? config.DefaultSelectLimit;
-        DatabaseOperationResult result = crudService.Select(
+        DatabaseOperationResult result = tableDataService.DeleteRows(
+            provider,
             connectionString,
             databaseName!,
             request.TableName!,
-            request.Columns,
             DatabaseEngine.MergeFilters(request),
-            request.OrderBy,
-            limit,
-            request.Offset,
             request.DryRun,
             existingConnection,
             transaction);
@@ -28,10 +28,9 @@ internal sealed class SelectOperationHandler(DatabaseCrudService crudService, En
         return new EngineResult
         {
             Success = true,
-            Operation = EngineOperation.Select,
+            Operation = EngineOperation.Delete,
             DryRun = request.DryRun,
             AffectedRows = result.AffectedRows,
-            Rows = result.Rows,
             GeneratedSql = result.GeneratedSql
         };
     }

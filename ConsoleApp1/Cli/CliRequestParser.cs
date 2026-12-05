@@ -198,7 +198,7 @@ public static class CliRequestParser
     }
 
     public static string GetHelpText() => """
-        Configurable MySQL Schema & Data Engine
+        Configurable Multi-Provider Database Schema & Data Engine (MySQL, PostgreSQL, SQL Server)
 
         Usage:
           ConsoleApp1 [options]
@@ -219,7 +219,7 @@ public static class CliRequestParser
           --table <name>           Target table name
           --column <name>          Target column name (for Inspect/Refresh)
           --dry-run                Preview generated SQL without writing changes or saving snapshots
-          --include-system         Include MySQL system databases on server-level Inspect/Refresh
+          --include-system         Include system databases on server-level Inspect/Refresh
 
         Query & Mutation Parameters:
           --columns <c1,c2>        Comma-separated columns for Select

@@ -1,39 +1,48 @@
+using System.Data.Common;
+using System.Globalization;
 using System.Text.Json;
-using MySql.Data.MySqlClient;
 
 namespace ConsoleApp1;
 
+/// <summary>
+/// Central coordinator that validates policies and runs schema or row operations across any supported database provider.
+/// </summary>
 public sealed class DatabaseEngine
 {
     private readonly EngineConfig _config;
-    private readonly DatabaseInventoryService _inventoryService;
-    private readonly ISchemaMetadataProvider _metadataProvider;
-    private readonly DatabaseCrudService _crudService;
+    private readonly SchemaReader _schemaReader;
+    private readonly ISchemaCache _schemaCache;
+    private readonly TableDataService _tableDataService;
     private readonly IReadOnlyDictionary<EngineOperation, IEngineOperationHandler> _handlers;
+    private static readonly string[] NumericColumnTypePrefixes =
+    [
+        "tinyint", "smallint", "mediumint", "int", "integer", "bigint", "serial", "smallserial", "bigserial",
+        "decimal", "numeric", "number", "real", "float", "double", "money", "smallmoney"
+    ];
 
     public DatabaseEngine(
         EngineConfig config,
-        DatabaseInventoryService? inventoryService = null,
-        ISchemaMetadataProvider? metadataProvider = null,
-        DatabaseCrudService? crudService = null)
+        SchemaReader? schemaReader = null,
+        ISchemaCache? schemaCache = null,
+        TableDataService? tableDataService = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
-        _inventoryService = inventoryService ?? new DatabaseInventoryService(
+        _schemaReader = schemaReader ?? new SchemaReader(
             _config.GetSnapshotDirectory(),
             _config.SnapshotFileName);
-        _metadataProvider = metadataProvider ?? new CachedSchemaMetadataProvider(
-            _inventoryService,
+        _schemaCache = schemaCache ?? new SchemaCache(
+            _schemaReader,
             _config.MetadataCacheMode);
-        _crudService = crudService ?? new DatabaseCrudService(_metadataProvider);
+        _tableDataService = tableDataService ?? new TableDataService(_schemaCache);
 
         _handlers = new Dictionary<EngineOperation, IEngineOperationHandler>
         {
-            [EngineOperation.Inspect] = new SchemaOperationHandler(_inventoryService, _metadataProvider, saveSnapshot: false),
-            [EngineOperation.Refresh] = new SchemaOperationHandler(_inventoryService, _metadataProvider, saveSnapshot: true),
-            [EngineOperation.Select] = new SelectOperationHandler(_crudService, _config),
-            [EngineOperation.Insert] = new InsertOperationHandler(_crudService),
-            [EngineOperation.Update] = new UpdateOperationHandler(_crudService),
-            [EngineOperation.Delete] = new DeleteOperationHandler(_crudService)
+            [EngineOperation.Inspect] = new InspectSchemaHandler(_schemaReader, _schemaCache, _config, saveSnapshot: false),
+            [EngineOperation.Refresh] = new InspectSchemaHandler(_schemaReader, _schemaCache, _config, saveSnapshot: true),
+            [EngineOperation.Select] = new ReadRowsHandler(_tableDataService, _config),
+            [EngineOperation.Insert] = new InsertRowHandler(_tableDataService),
+            [EngineOperation.Update] = new UpdateRowsHandler(_tableDataService),
+            [EngineOperation.Delete] = new DeleteRowsHandler(_tableDataService)
         };
     }
 
@@ -101,28 +110,31 @@ public sealed class DatabaseEngine
             return [EngineResult.Fail(requests[prepared.Count].Operation, ex.Message)];
         }
 
+        DatabaseProvider provider = prepared[0].Provider;
         string connectionString = prepared[0].ConnectionString;
         string databaseName = prepared[0].DatabaseName
             ?? throw new ArgumentException("DatabaseName is required for transactional batch execution.");
 
         for (int i = 1; i < prepared.Count; i++)
         {
-            if (!string.Equals(prepared[i].ConnectionString, connectionString, StringComparison.Ordinal) ||
+            if (prepared[i].Provider != provider ||
+                !string.Equals(prepared[i].ConnectionString, connectionString, StringComparison.Ordinal) ||
                 !string.Equals(prepared[i].DatabaseName, databaseName, StringComparison.OrdinalIgnoreCase))
             {
                 return
                 [
                     EngineResult.Fail(
                         prepared[i].Request.Operation,
-                        "All operations in a transactional batch must target the same connection and database.")
+                        "All operations in a transactional batch must target the same provider, connection, and database.")
                 ];
             }
         }
 
         var batchResults = new List<EngineResult>(prepared.Count);
-        using MySqlConnection connection = DatabaseCrudService.CreateDatabaseConnection(connectionString, databaseName);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        using DbConnection connection = adapter.CreateConnection(connectionString, databaseName);
         connection.Open();
-        using MySqlTransaction transaction = connection.BeginTransaction();
+        using DbTransaction transaction = connection.BeginTransaction();
 
         foreach (PreparedRequest item in prepared)
         {
@@ -140,6 +152,596 @@ public sealed class DatabaseEngine
 
         transaction.Commit();
         return batchResults;
+    }
+
+    public EngineResult GetTableDetails(TableDetailsRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            TableSchema table = _schemaReader.ReadTableDetails(
+                provider,
+                connectionString,
+                request.DatabaseName,
+                request.SchemaName,
+                request.TableName);
+
+            return new EngineResult
+            {
+                Success = true,
+                Operation = EngineOperation.Inspect,
+                Schema = table,
+                SupportedColumnTypes = DatabaseAdapterFactory.GetAdapter(provider).GetColumnTypeOptions()
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return EngineResult.Fail(EngineOperation.Inspect, ex.Message);
+        }
+    }
+
+    public TableStructureResult PreviewTableStructure(TableStructureRequest request)
+    {
+        try
+        {
+            TableStructurePlan plan = BuildTableStructurePlan(request);
+            return new TableStructureResult
+            {
+                Success = true,
+                Sql = string.Join(Environment.NewLine, plan.Statements),
+                Changes = plan.Descriptions
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new TableStructureResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public TableStructureResult ApplyTableStructure(TableStructureRequest request)
+    {
+        int appliedStatements = 0;
+        TableStructurePlan? plan = null;
+        try
+        {
+            if (!_config.AllowWriteOperations)
+            {
+                throw new InvalidOperationException("Table structure changes are disabled by configuration (AllowWriteOperations = false).");
+            }
+
+            plan = BuildTableStructurePlan(request);
+            if (plan.Statements.Count == 0)
+            {
+                return new TableStructureResult { Success = true, Applied = true, Changes = [] };
+            }
+
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(plan.Provider);
+            if (adapter.IsSystemDatabase(plan.DatabaseName))
+            {
+                throw new InvalidOperationException($"Database '{plan.DatabaseName}' is a system database and cannot be altered.");
+            }
+
+            using (DbConnection connection = adapter.CreateConnection(plan.ConnectionString, plan.DatabaseName))
+            {
+                connection.Open();
+                foreach (string statement in plan.Statements)
+                {
+                    using DbCommand command = connection.CreateCommand();
+                    command.CommandText = statement;
+                    command.ExecuteNonQuery();
+                    appliedStatements++;
+                }
+            }
+
+            _schemaCache.ClearCache(plan.Provider, plan.DatabaseName, plan.Table.TableName);
+            TableSchema refreshed = _schemaReader.ReadTable(
+                plan.Provider, plan.ConnectionString, plan.DatabaseName, plan.Table.TableName);
+            return new TableStructureResult
+            {
+                Success = true,
+                Applied = true,
+                Sql = string.Join(Environment.NewLine, plan.Statements),
+                AppliedStatements = appliedStatements,
+                Changes = plan.Descriptions,
+                Schema = refreshed
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            if (plan != null && appliedStatements > 0)
+            {
+                _schemaCache.ClearCache(plan.Provider, plan.DatabaseName, plan.Table.TableName);
+            }
+
+            return new TableStructureResult
+            {
+                Success = false,
+                Sql = plan != null ? string.Join(Environment.NewLine, plan.Statements) : null,
+                AppliedStatements = appliedStatements,
+                Changes = plan?.Descriptions ?? [],
+                Error = appliedStatements > 0
+                    ? $"The database applied {appliedStatements} statement(s) before failing. Refresh the schema and review the table. {ex.Message}"
+                    : ex.Message
+            };
+        }
+    }
+
+    public DefinitionUpdateResult ApplyDefinition(DefinitionUpdateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        bool droppedBeforeCreate = false;
+        try
+        {
+            if (!_config.AllowWriteOperations)
+            {
+                throw new InvalidOperationException("Definition changes are disabled by configuration (AllowWriteOperations = false).");
+            }
+
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.ObjectName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.Sql);
+            if (request.ObjectType is not ("view" or "procedure" or "function"))
+            {
+                throw new ArgumentException("ObjectType must be view, procedure, or function.", nameof(request.ObjectType));
+            }
+            if (request.Sql.Length > 100_000)
+            {
+                throw new ArgumentException("Definition statements cannot exceed 100,000 characters.", nameof(request.Sql));
+            }
+
+            if (!StartsWithDefinitionDdl(request.Sql, request.ObjectType))
+            {
+                throw new ArgumentException("Enter a CREATE or ALTER statement. DROP is also allowed only for the selected object type (VIEW, PROCEDURE, or FUNCTION).", nameof(request.Sql));
+            }
+
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+            if (adapter.IsSystemDatabase(request.DatabaseName))
+            {
+                throw new InvalidOperationException($"Database '{request.DatabaseName}' is a system database and cannot be altered.");
+            }
+
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            using (DbConnection connection = adapter.CreateConnection(connectionString, request.DatabaseName))
+            {
+                connection.Open();
+                string statement = request.Sql.Trim();
+                if (statement.StartsWith("DROP ", StringComparison.OrdinalIgnoreCase))
+                {
+                    int separator = statement.IndexOf(';');
+                    if (separator < 0 || !StartsWithCreateOrAlter(statement[(separator + 1)..]))
+                    {
+                        throw new ArgumentException("A DROP definition must be followed by a CREATE or ALTER statement.", nameof(request.Sql));
+                    }
+
+                    ExecuteDefinitionStatement(connection, statement[..(separator + 1)]);
+                    droppedBeforeCreate = true;
+                    statement = statement[(separator + 1)..].Trim();
+                    ExecuteDefinitionStatement(connection, statement);
+                }
+                else
+                {
+                    ExecuteDefinitionStatement(connection, statement);
+                }
+            }
+
+            _schemaCache.ClearCache(provider, request.DatabaseName);
+            DatabaseSchema refreshed = _schemaReader.ReadDatabase(provider, connectionString, request.DatabaseName);
+            return new DefinitionUpdateResult { Success = true, Applied = true, Schema = refreshed };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new DefinitionUpdateResult
+            {
+                Success = false,
+                Error = droppedBeforeCreate
+                    ? $"The DROP succeeded, but the replacement definition failed. The previous object may no longer exist. {ex.Message}"
+                    : ex.Message
+            };
+        }
+    }
+
+    private static void ExecuteDefinitionStatement(DbConnection connection, string statement)
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = statement;
+        command.CommandTimeout = 30;
+        command.ExecuteNonQuery();
+    }
+
+    private static bool StartsWithDefinitionDdl(string sql, string objectType)
+    {
+        string[] tokens = sql.TrimStart().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+        if (StartsWithCreateOrAlter(sql)) return true;
+        if (tokens.Length < 2 || !string.Equals(tokens[0], "DROP", StringComparison.OrdinalIgnoreCase)) return false;
+        string expectedObjectType = objectType switch
+        {
+            "view" => "VIEW",
+            "procedure" => "PROCEDURE",
+            "function" => "FUNCTION",
+            _ => string.Empty
+        };
+        return string.Equals(tokens[1], expectedObjectType, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool StartsWithCreateOrAlter(string sql)
+    {
+        string[] tokens = sql.TrimStart().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+        return tokens.Length > 0 &&
+            (string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(tokens[0], "ALTER", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private TableStructurePlan BuildTableStructurePlan(TableStructureRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+        ArgumentNullException.ThrowIfNull(request.Columns);
+        if (request.Columns.Count == 0)
+        {
+            throw new ArgumentException("A table must keep at least one column.", nameof(request.Columns));
+        }
+
+        DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+        ValidateAllowedDatabase(request.DatabaseName);
+        string connectionString = _config.ResolveConnectionString(request.Connection);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName, forceReload: true);
+        if (!IsBaseTable(table)) throw new InvalidOperationException("Only base table columns can be edited.");
+
+        Dictionary<string, ColumnSchema> currentColumns = table.Columns.ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
+        var seenOriginalNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenNewNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var representedColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changes = new List<TableColumnChange>();
+        var descriptions = new List<string>();
+        IReadOnlyList<string> supportedTypes = adapter.GetColumnTypeOptions();
+
+        foreach (TableColumnDefinitionRequest definition in request.Columns)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(definition.ColumnName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(definition.ColumnType);
+            if (!seenNewNames.Add(definition.ColumnName))
+            {
+                throw new ArgumentException($"Column name '{definition.ColumnName}' is duplicated.");
+            }
+
+            if (string.IsNullOrWhiteSpace(definition.OriginalName))
+            {
+                if (currentColumns.ContainsKey(definition.ColumnName))
+                {
+                    throw new ArgumentException($"Column '{definition.ColumnName}' already exists.");
+                }
+
+                if (!supportedTypes.Contains(definition.ColumnType, StringComparer.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException($"Type '{definition.ColumnType}' is not supported for {provider}.");
+                }
+
+                changes.Add(new TableColumnChange(TableColumnChangeKind.Add, null, definition.ColumnName, definition.ColumnType, definition.IsNullable));
+                descriptions.Add($"Add column {definition.ColumnName} ({definition.ColumnType}, {(definition.IsNullable ? "nullable" : "not null")})");
+                continue;
+            }
+
+            if (!seenOriginalNames.Add(definition.OriginalName) || !currentColumns.TryGetValue(definition.OriginalName, out ColumnSchema? current))
+            {
+                throw new ArgumentException($"Original column '{definition.OriginalName}' is missing or duplicated.");
+            }
+
+            representedColumns.Add(current.ColumnName);
+            string currentType = ColumnTypeFormatter.Format(current);
+            bool renamed = !string.Equals(current.ColumnName, definition.ColumnName, StringComparison.OrdinalIgnoreCase);
+            bool typeChanged = !string.Equals(currentType, definition.ColumnType, StringComparison.OrdinalIgnoreCase);
+            bool nullableChanged = current.IsNullable != definition.IsNullable;
+            if (typeChanged && !supportedTypes.Contains(definition.ColumnType, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"Type '{definition.ColumnType}' is not supported for {provider}.");
+            }
+
+            if (renamed)
+            {
+                if (currentColumns.ContainsKey(definition.ColumnName))
+                {
+                    throw new ArgumentException($"Column name '{definition.ColumnName}' is already in use.");
+                }
+
+                changes.Add(new TableColumnChange(TableColumnChangeKind.Rename, current.ColumnName, definition.ColumnName, currentType, current.IsNullable));
+                descriptions.Add($"Rename column {current.ColumnName} to {definition.ColumnName}");
+            }
+
+            if (typeChanged || nullableChanged)
+            {
+                changes.Add(new TableColumnChange(TableColumnChangeKind.Modify, current.ColumnName, definition.ColumnName, definition.ColumnType, definition.IsNullable));
+                descriptions.Add($"Alter column {definition.ColumnName} to {definition.ColumnType} {(definition.IsNullable ? "NULL" : "NOT NULL")}");
+            }
+        }
+
+        foreach (ColumnSchema current in table.Columns.Where(column => !representedColumns.Contains(column.ColumnName)))
+        {
+            changes.Add(new TableColumnChange(TableColumnChangeKind.Drop, current.ColumnName, current.ColumnName, ColumnTypeFormatter.Format(current), current.IsNullable));
+            descriptions.Add($"Drop column {current.ColumnName}");
+        }
+
+        if (table.Columns.Count + changes.Count(change => change.Kind == TableColumnChangeKind.Add) - changes.Count(change => change.Kind == TableColumnChangeKind.Drop) < 1)
+        {
+            throw new ArgumentException("A table must keep at least one column.");
+        }
+
+        // Apply additions and renames before changes, and drops last so names remain addressable.
+        TableColumnChange[] orderedChanges = changes
+            .OrderBy(change => change.Kind == TableColumnChangeKind.Drop ? 1 : 0)
+            .ToArray();
+        List<string> statements = orderedChanges
+            .SelectMany(change => adapter.BuildTableColumnChangeSql(table, change))
+            .ToList();
+        return new TableStructurePlan(provider, connectionString, request.DatabaseName, table, statements, descriptions);
+    }
+
+    public IReadOnlyList<string> GetSupportedColumnTypes(string? connection) =>
+        DatabaseAdapterFactory.GetAdapter(_config.ResolveProvider(connection)).GetColumnTypeOptions();
+
+    private sealed record TableStructurePlan(
+        DatabaseProvider Provider,
+        string ConnectionString,
+        string DatabaseName,
+        TableSchema Table,
+        List<string> Statements,
+        List<string> Descriptions);
+
+    public EngineResult UpdateTableRow(TableRowUpdateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            ArgumentNullException.ThrowIfNull(request.KeyValues);
+            ArgumentNullException.ThrowIfNull(request.OriginalValues);
+            ArgumentNullException.ThrowIfNull(request.Values);
+            (DatabaseProvider provider, string connectionString, TableSchema table, List<QueryFilter> keyFilters) =
+                ResolveTableRowKey(request.Connection, request.DatabaseName, request.TableName, request.KeyValues);
+            if (request.Values.Count == 0)
+            {
+                throw new ArgumentException("At least one changed value is required.", nameof(request.Values));
+            }
+
+            Dictionary<string, ColumnSchema> columns = table.Columns.ToDictionary(
+                column => column.ColumnName,
+                StringComparer.OrdinalIgnoreCase);
+            foreach (string name in request.Values.Keys)
+            {
+                if (!columns.TryGetValue(name, out ColumnSchema? column))
+                {
+                    throw new ArgumentException($"Column '{name}' does not exist in table '{table.TableName}'.");
+                }
+
+                if (column.IsPrimaryKey || column.IsIdentity || column.IsComputed)
+                {
+                    throw new InvalidOperationException($"Column '{name}' is not editable in the data grid.");
+                }
+
+                if (!request.OriginalValues.ContainsKey(name))
+                {
+                    throw new ArgumentException($"The original value for '{name}' is required to detect concurrent changes.");
+                }
+
+                object? originalValue = JsonValueNormalizer.Normalize(request.OriginalValues[name]);
+                keyFilters.Add(new QueryFilter
+                {
+                    Column = name,
+                    Operator = originalValue is null or DBNull ? FilterOperator.IsNull : FilterOperator.Eq,
+                    Value = originalValue
+                });
+            }
+
+            EngineResult result = Execute(new EngineRequest
+            {
+                Connection = request.Connection,
+                DatabaseName = request.DatabaseName,
+                TableName = request.TableName,
+                Operation = EngineOperation.Update,
+                Values = request.Values,
+                Filters = keyFilters
+            });
+            if (!result.Success) return result;
+            if (result.AffectedRows != 1)
+            {
+                return EngineResult.Fail(
+                    EngineOperation.Update,
+                    result.AffectedRows == 0
+                        ? "The row changed or was deleted after it was loaded. Refresh the grid and reapply your edit."
+                        : $"The row update matched {result.AffectedRows} rows; exactly one row was expected.");
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return EngineResult.Fail(EngineOperation.Update, ex.Message);
+        }
+    }
+
+    public EngineResult GetTableRows(TableRowsRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+            ArgumentOutOfRangeException.ThrowIfLessThan(request.Limit, 1);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(request.Limit, 501);
+            ArgumentOutOfRangeException.ThrowIfNegative(request.Offset);
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName);
+            if (!IsBaseTable(table))
+            {
+                throw new InvalidOperationException("The data grid is available for base tables only.");
+            }
+            List<ColumnSchema> primaryKey = table.Columns.Where(column => column.IsPrimaryKey).ToList();
+            DatabaseOperationResult result = _tableDataService.ReadRows(
+                provider,
+                connectionString,
+                request.DatabaseName,
+                request.TableName,
+                table.Columns.Select(column => column.ColumnName).ToArray(),
+                orderBy: primaryKey.Select(column => new OrderByClause { Column = column.ColumnName }).ToArray(),
+                limit: request.Limit,
+                offset: request.Offset);
+
+            List<Dictionary<string, object?>> rows = result.Rows ?? [];
+            foreach (Dictionary<string, object?> row in rows)
+            {
+                foreach (ColumnSchema column in table.Columns.Where(IsNumericColumn))
+                {
+                    if (row.TryGetValue(column.ColumnName, out object? value) && value is not null)
+                    {
+                        // Keep exact numeric text in JSON; JavaScript numbers lose precision for large IDs and decimals.
+                        row[column.ColumnName] = Convert.ToString(value, CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+
+            return new EngineResult
+            {
+                Success = true,
+                Operation = EngineOperation.Select,
+                AffectedRows = result.AffectedRows,
+                Rows = rows,
+                GeneratedSql = result.GeneratedSql
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return EngineResult.Fail(EngineOperation.Select, ex.Message);
+        }
+    }
+
+    private static bool IsNumericColumn(ColumnSchema column)
+    {
+        string type = (column.DataType.Length > 0 ? column.DataType : column.ColumnType).ToLowerInvariant();
+        return NumericColumnTypePrefixes.Any(prefix =>
+            type.StartsWith(prefix, StringComparison.Ordinal) &&
+            (type.Length == prefix.Length || !char.IsLetter(type[prefix.Length])));
+    }
+
+    public EngineResult DeleteTableRow(TableRowDeleteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            List<QueryFilter> keyFilters = ResolveTableRowKey(
+                request.Connection, request.DatabaseName, request.TableName, request.KeyValues).Filters;
+            EngineResult result = Execute(new EngineRequest
+            {
+                Connection = request.Connection,
+                DatabaseName = request.DatabaseName,
+                TableName = request.TableName,
+                Operation = EngineOperation.Delete,
+                Filters = keyFilters
+            });
+            if (!result.Success) return result;
+            if (result.AffectedRows != 1)
+            {
+                return EngineResult.Fail(
+                    EngineOperation.Delete,
+                    result.AffectedRows == 0
+                        ? "The row was already changed or deleted. Refresh the grid before deleting it."
+                        : $"The row deletion matched {result.AffectedRows} rows; exactly one row was expected.");
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return EngineResult.Fail(EngineOperation.Delete, ex.Message);
+        }
+    }
+
+    private (DatabaseProvider Provider, string ConnectionString, TableSchema Table, List<QueryFilter> Filters)
+        ResolveTableRowKey(
+            string? connection,
+            string? databaseName,
+            string? tableName,
+            IReadOnlyDictionary<string, object?> keyValues)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+        ArgumentNullException.ThrowIfNull(keyValues);
+        DatabaseProvider provider = _config.ResolveProvider(connection);
+        ValidateAllowedDatabase(databaseName);
+        string connectionString = _config.ResolveConnectionString(connection);
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, databaseName, tableName);
+        if (!IsBaseTable(table))
+        {
+            throw new InvalidOperationException("Inline row editing is available for base tables only.");
+        }
+        ColumnSchema[] primaryKey = table.Columns.Where(column => column.IsPrimaryKey).ToArray();
+        if (primaryKey.Length == 0)
+        {
+            throw new InvalidOperationException("Inline row editing requires a primary key. This table is read-only in the data grid.");
+        }
+
+        if (keyValues.Count != primaryKey.Length || primaryKey.Any(column => !keyValues.ContainsKey(column.ColumnName)))
+        {
+            throw new ArgumentException("The complete primary key is required to target exactly one row.", nameof(keyValues));
+        }
+
+        List<QueryFilter> filters = primaryKey.Select(column =>
+        {
+            object? value = JsonValueNormalizer.Normalize(keyValues[column.ColumnName]);
+            if (value is null or DBNull)
+            {
+                throw new ArgumentException($"Primary-key value '{column.ColumnName}' cannot be null.", nameof(keyValues));
+            }
+
+            return new QueryFilter { Column = column.ColumnName, Operator = FilterOperator.Eq, Value = value };
+        }).ToList();
+
+        return (provider, connectionString, table, filters);
+    }
+
+    private static bool IsBaseTable(TableSchema table) =>
+        string.IsNullOrWhiteSpace(table.TableType) ||
+        table.TableType.Contains("TABLE", StringComparison.OrdinalIgnoreCase);
+
+    public EngineResult GetDatabaseDiagram(DatabaseDiagramRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            DatabaseSchema database = _schemaReader.ReadDatabaseDiagram(
+                provider,
+                connectionString,
+                request.DatabaseName);
+
+            return new EngineResult
+            {
+                Success = true,
+                Operation = EngineOperation.Inspect,
+                Schema = database
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return EngineResult.Fail(EngineOperation.Inspect, ex.Message);
+        }
     }
 
     internal static List<QueryFilter> MergeFilters(EngineRequest request)
@@ -169,8 +771,10 @@ public sealed class DatabaseEngine
 
     private PreparedRequest PrepareAndValidate(EngineRequest request)
     {
+        DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
         string connectionString = _config.ResolveConnectionString(request.Connection);
-        string? databaseName = ResolveDatabaseName(request, connectionString);
+        string? databaseName = ResolveDatabaseName(request, adapter, connectionString);
 
         if (IsWriteOperation(request.Operation) && !_config.AllowWriteOperations && !request.DryRun)
         {
@@ -180,7 +784,7 @@ public sealed class DatabaseEngine
 
         if (!string.IsNullOrWhiteSpace(databaseName))
         {
-            ValidateDatabasePolicy(request, databaseName);
+            ValidateDatabasePolicy(request, adapter, databaseName);
         }
         else if (IsCrudOperation(request.Operation) || !string.IsNullOrWhiteSpace(request.TableName))
         {
@@ -197,19 +801,38 @@ public sealed class DatabaseEngine
             throw new ArgumentOutOfRangeException(nameof(request), request.Operation, "Unsupported engine operation.");
         }
 
-        return new PreparedRequest(request, connectionString, databaseName);
+        return new PreparedRequest(request, provider, connectionString, databaseName);
     }
 
     private EngineResult Dispatch(
         PreparedRequest prepared,
-        MySqlConnection? existingConnection,
-        MySqlTransaction? transaction)
+        DbConnection? existingConnection,
+        DbTransaction? transaction)
     {
         IEngineOperationHandler handler = _handlers[prepared.Request.Operation];
-        return handler.Handle(prepared.Request, prepared.ConnectionString, prepared.DatabaseName, existingConnection, transaction);
+        return handler.Handle(
+            prepared.Request,
+            prepared.Provider,
+            prepared.ConnectionString,
+            prepared.DatabaseName,
+            existingConnection,
+            transaction);
     }
 
-    private void ValidateDatabasePolicy(EngineRequest request, string databaseName)
+    private void ValidateDatabasePolicy(EngineRequest request, IDatabaseAdapter adapter, string databaseName)
+    {
+        ValidateAllowedDatabase(databaseName);
+
+        if (IsWriteOperation(request.Operation) &&
+            !request.DryRun &&
+            adapter.IsSystemDatabase(databaseName))
+        {
+            throw new InvalidOperationException(
+                $"Database '{databaseName}' is a {adapter.Provider} system database and is read-only.");
+        }
+    }
+
+    private void ValidateAllowedDatabase(string databaseName)
     {
         if (_config.AllowedDatabases.Count > 0 &&
             !_config.AllowedDatabases.Contains(databaseName, StringComparer.OrdinalIgnoreCase))
@@ -217,11 +840,12 @@ public sealed class DatabaseEngine
             throw new InvalidOperationException(
                 $"Database '{databaseName}' is not in the configured AllowedDatabases list.");
         }
-
-
     }
 
-    private static string? ResolveDatabaseName(EngineRequest request, string connectionString)
+    private static string? ResolveDatabaseName(
+        EngineRequest request,
+        IDatabaseAdapter adapter,
+        string connectionString)
     {
         if (!string.IsNullOrWhiteSpace(request.DatabaseName))
         {
@@ -230,8 +854,7 @@ public sealed class DatabaseEngine
 
         if (IsCrudOperation(request.Operation) || !string.IsNullOrWhiteSpace(request.TableName))
         {
-            string? defaultDatabase = new MySqlConnectionStringBuilder(connectionString).Database;
-            return string.IsNullOrWhiteSpace(defaultDatabase) ? null : defaultDatabase;
+            return adapter.GetDefaultDatabaseName(connectionString);
         }
 
         return null;
@@ -248,8 +871,14 @@ public sealed class DatabaseEngine
             or InvalidOperationException
             or InvalidDataException
             or FileNotFoundException
-            or MySqlException
+            or DbException
+            or IOException
+            or UnauthorizedAccessException
             or JsonException;
 
-    private sealed record PreparedRequest(EngineRequest Request, string ConnectionString, string? DatabaseName);
+    private sealed record PreparedRequest(
+        EngineRequest Request,
+        DatabaseProvider Provider,
+        string ConnectionString,
+        string? DatabaseName);
 }

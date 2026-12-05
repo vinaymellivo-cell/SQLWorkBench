@@ -15,6 +15,7 @@ public sealed class EngineResult
     public string? SnapshotPath { get; init; }
     public GeneratedSqlCommand? GeneratedSql { get; init; }
     public string? Error { get; init; }
+    public IReadOnlyList<string>? SupportedColumnTypes { get; init; }
 
     public static EngineResult Fail(EngineOperation operation, string error, bool dryRun = false)
     {

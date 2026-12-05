@@ -1,17 +1,7 @@
-# Visual Studio & IDE files
+.tools/
+ConsoleApp1/client/node_modules/
 .vs/
-*.user
-*.suo
-
-# .NET build artifacts
 bin/
 obj/
-
-# Local secrets and generated schema snapshots
 appsettings.Local.json
-**/appsettings.Local.json
-server_schema*.json
-**/server_schema*.json
-
-# Logs
-*.log
+*.user

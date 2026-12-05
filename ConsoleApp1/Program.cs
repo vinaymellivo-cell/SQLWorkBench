@@ -21,6 +21,18 @@ try
 
     if (parsed.BatchRequest != null)
     {
+        if (parsed.BatchRequest.Requests.Any(item => string.IsNullOrWhiteSpace(item.Connection)))
+        {
+            string? selectedConnection = CliConnectionSelector.ResolveConnection(config, null);
+            foreach (EngineRequest item in parsed.BatchRequest.Requests)
+            {
+                if (string.IsNullOrWhiteSpace(item.Connection))
+                {
+                    item.Connection = selectedConnection;
+                }
+            }
+        }
+
         IReadOnlyList<EngineResult> results = engine.ExecuteBatch(
             parsed.BatchRequest.Requests,
             parsed.BatchRequest.Transactional);
@@ -34,6 +46,7 @@ try
     }
 
     EngineRequest request = parsed.SingleRequest!;
+    request.Connection = CliConnectionSelector.ResolveConnection(config, request.Connection);
     if (request.Operation is EngineOperation.Inspect or EngineOperation.Refresh &&
         !args.Contains("--include-system", StringComparer.OrdinalIgnoreCase) &&
         !request.IncludeSystemDatabases)

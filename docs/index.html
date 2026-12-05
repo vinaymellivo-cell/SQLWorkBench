@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MySQL Schema &amp; Data Engine — Product Documentation</title>
+  <title>Database Schema &amp; Data Engine — Product Documentation</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -378,8 +378,8 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span>MySQL Schema &amp; Data Engine</span>
-      <span class="brand-badge">.NET 10 · ConsoleApp1</span>
+      <span>Database Schema &amp; Data Engine</span>
+      <span class="brand-badge">.NET 10 · MySQL · PostgreSQL · SQL Server</span>
     </div>
     <div class="topbar-controls">
       <input id="search" class="search-input" type="search" placeholder="Search features, flags, JSON keys..." aria-label="Search documentation" />
@@ -425,35 +425,35 @@
     <main>
       <!-- Overview -->
       <section id="overview" class="hero">
-        <h1>Configurable MySQL Schema &amp; Data Engine</h1>
+        <h1>Configurable Multi-Provider Database Schema &amp; Data Engine</h1>
         <p>
-          A parameter-driven .NET 10 console engine for MySQL. Pass a target database, table, column, and operation via CLI flags or JSON job files to inspect schema drift, cache table metadata, preview parameterized SQL with <code>--dry-run</code>, or execute validated CRUD and transactional batches — without writing per-table boilerplate code.
+          A parameter-driven .NET 10 CLI and Web UI (<code>--web</code>) engine supporting MySQL, PostgreSQL, and SQL Server through a unified <code>IDatabaseAdapter</code> layer. Pass a target database, table, column, and operation via CLI flags, JSON job files, or the browser explorer to inspect schema drift, cache table metadata, preview parameterized SQL with <code>--dry-run</code>, or execute validated CRUD, read-only SQL queries, and transactional batches.
         </p>
         <div class="pill-row">
+          <span class="pill">MySQL · PostgreSQL · SQL Server</span>
           <span class="pill">Scoped Schema Diffing (Server / DB / Table / Column)</span>
           <span class="pill">Metadata-Validated CRUD</span>
-          <span class="pill">JSON Single &amp; Batch Jobs</span>
+          <span class="pill">Web Explorer &amp; ER Diagrams (--web)</span>
           <span class="pill">DryRun SQL Preview</span>
           <span class="pill">Atomic Transactions</span>
-          <span class="pill">Text &amp; JSON Output</span>
         </div>
 
         <div id="architecture" class="arch-flow">
           <div class="arch-node">
-            <strong>1. Input Adapter</strong>
-            <span><code>CliRequestParser</code> parses CLI arguments or loads <code>--request</code> / <code>--batch</code> JSON files into <code>EngineRequest</code>.</span>
+            <strong>1. CLI or Web Host</strong>
+            <span><code>CliRequestParser</code> (CLI / <code>--request</code> / <code>--batch</code>) or <code>DatabaseWebHost</code> (<code>--web</code>) builds an <code>EngineRequest</code>.</span>
           </div>
           <div class="arch-node">
-            <strong>2. Configuration &amp; Policy</strong>
-            <span><code>EngineConfigLoader</code> merges <code>appsettings.json</code>, <code>appsettings.Local.json</code>, and <code>CONSOLEAPP_CONNECTION_STRING</code>.</span>
+            <strong>2. Configuration &amp; Adapter</strong>
+            <span><code>EngineConfigLoader</code> merges <code>appsettings.json</code>, <code>appsettings.Local.json</code>, and <code>CONSOLEAPP_CONNECTION_STRING</code>; <code>DatabaseAdapterFactory</code> picks the provider adapter.</span>
           </div>
           <div class="arch-node">
-            <strong>3. Metadata Provider</strong>
-            <span><code>CachedSchemaMetadataProvider</code> resolves <code>TableSchema</code> via memory cache, snapshots, or live MySQL.</span>
+            <strong>3. Schema Cache &amp; Reader</strong>
+            <span><code>SchemaCache</code> and <code>SchemaReader</code> resolve <code>TableSchema</code> via memory cache, snapshots, or live database catalogs.</span>
           </div>
           <div class="arch-node">
-            <strong>4. Engine &amp; Handlers</strong>
-            <span><code>DatabaseEngine</code> enforces DB/write guardrails and routes to <code>Inspect</code>, <code>Refresh</code>, <code>Select</code>, <code>Insert</code>, <code>Update</code>, or <code>Delete</code>.</span>
+            <strong>4. Engine &amp; Data Services</strong>
+            <span><code>DatabaseEngine</code> enforces DB/write guardrails and routes to schema handlers, <code>TableDataService</code>, or <code>ReadOnlySqlRunner</code>.</span>
           </div>
           <div class="arch-node">
             <strong>5. Output Formatter</strong>
@@ -479,7 +479,7 @@
           </div>
           <div class="sub-box">
             <div class="sub-label">2. Why It Was Made</div>
-            <p>Eliminates hardcoded passwords and environment-specific settings in source code, allowing the same binary to target local, staging, or production MySQL servers safely.</p>
+            <p>Eliminates hardcoded passwords and environment-specific settings in source code, allowing the same binary to target local, staging, or production database servers safely.</p>
           </div>
         </div>
         <div class="code-block-wrap">
@@ -505,7 +505,7 @@ ConsoleApp1 --config <span class="ph">&lt;path_to_config.json&gt;</span> --conne
         <div class="code-block-wrap">
           <div class="code-header"><span>4. Actual Example</span><button class="copy-btn" type="button">Copy</button></div>
 <pre># PowerShell environment variable + named config override
-$env:CONSOLEAPP_CONNECTION_STRING="server=localhost;user=root;password=vinay;database=sakila"
+$env:CONSOLEAPP_CONNECTION_STRING="server=localhost;user=root;password=&lt;your_password&gt;;database=sakila"
 dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --db sakila --table actor</pre>
         </div>
       </article>
@@ -513,12 +513,12 @@ dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --db sakila --table actor
       <article id="fn-cache" class="feature-card" data-search="cache MetadataCacheMode MemoryCache SnapshotThenLive LiveOnly">
         <div class="feature-header">
           <h3>Metadata Caching Modes</h3>
-          <span class="tag tag-config">CachedSchemaMetadataProvider</span>
+          <span class="tag tag-config">SchemaCache</span>
         </div>
         <div class="sub-grid">
           <div class="sub-box">
             <div class="sub-label">1. Description</div>
-            <p>Controls how table and database schemas are fetched during CRUD and engine operations: cached in RAM (<code>MemoryCache</code>), loaded from snapshot JSON files first (<code>SnapshotThenLive</code>), or always queried from MySQL (<code>LiveOnly</code>).</p>
+            <p>Controls how table and database schemas are fetched during CRUD and engine operations: cached in RAM (<code>MemoryCache</code>), loaded from snapshot JSON files first (<code>SnapshotThenLive</code>), or always queried live from the database (<code>LiveOnly</code>).</p>
           </div>
           <div class="sub-box">
             <div class="sub-label">2. Why It Was Made</div>
@@ -853,7 +853,7 @@ dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --request select-actors.j
         <div class="sub-grid">
           <div class="sub-box">
             <div class="sub-label">1. Description</div>
-            <p>Executes an ordered list of <code>EngineRequest</code> steps from a JSON array or <code>BatchJobRequest</code> object. By default, runs all CRUD steps on the same connection &amp; database inside a single <code>MySqlTransaction</code> (auto-rolling back on error unless <code>--no-transaction</code> is set).</p>
+            <p>Executes an ordered list of <code>EngineRequest</code> steps from a JSON array or <code>BatchJobRequest</code> object. By default, runs all CRUD steps on the same connection &amp; database inside a single <code>DbTransaction</code> (auto-rolling back on error unless <code>--no-transaction</code> is set).</p>
           </div>
           <div class="sub-box">
             <div class="sub-label">2. Why It Was Made</div>
@@ -926,7 +926,7 @@ dotnet run --project ConsoleApp1\ConsoleApp1.csproj -- --batch actor-batch.json<
   </div>
 
   <footer>
-    MySQL Schema &amp; Data Engine (ConsoleApp1) · Self-contained static web documentation (works offline via <code>file://</code> or hosted on any static web server).
+    Database Schema &amp; Data Engine (ConsoleApp1) · Self-contained static web documentation (works offline via <code>file://</code> or hosted on any static web server).
   </footer>
 
   <script>
