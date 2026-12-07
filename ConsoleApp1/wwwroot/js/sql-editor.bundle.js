@@ -17,18 +17,19 @@ var SqlEditorBundle = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // src/sql-editor.js
+  // ConsoleApp1/ConsoleApp1/client/src/sql-editor.js
   var sql_editor_exports = {};
   __export(sql_editor_exports, {
     create: () => create,
     destroy: () => destroy,
+    getSelectedText: () => getSelectedText,
     getValue: () => getValue,
     refresh: () => refresh,
     setValue: () => setValue,
     update: () => update
   });
 
-  // node_modules/@marijn/find-cluster-break/src/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
   var rangeTo = [];
   (() => {
@@ -102,7 +103,7 @@ var SqlEditorBundle = (() => {
     return code < 65536 ? 1 : 2;
   }
 
-  // node_modules/@codemirror/state/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/state/dist/index.js
   var Text = class _Text {
     /**
     Get the line description around the given position.
@@ -3514,7 +3515,7 @@ var SqlEditorBundle = (() => {
     return strict === true ? -1 : string2.length;
   }
 
-  // node_modules/style-mod/src/style-mod.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/style-mod/src/style-mod.js
   var C = "\u037C";
   var COUNT = typeof Symbol == "undefined" ? "__" + C : Symbol.for(C);
   var SET = typeof Symbol == "undefined" ? "__styleSet" + Math.floor(Math.random() * 1e8) : Symbol("styleSet");
@@ -3672,7 +3673,7 @@ var SqlEditorBundle = (() => {
     }
   };
 
-  // node_modules/w3c-keyname/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/w3c-keyname/index.js
   var base = {
     8: "Backspace",
     9: "Tab",
@@ -3778,7 +3779,7 @@ var SqlEditorBundle = (() => {
     return name2;
   }
 
-  // node_modules/@codemirror/view/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/view/dist/index.js
   var nav = typeof navigator != "undefined" ? navigator : { userAgent: "", vendor: "", platform: "" };
   var doc = typeof document != "undefined" ? document : { documentElement: { style: {} } };
   var ie_edge = /* @__PURE__ */ /Edge\/(\d+)/.exec(nav.userAgent);
@@ -13337,7 +13338,7 @@ var SqlEditorBundle = (() => {
   GutterMarker.prototype.startSide = GutterMarker.prototype.endSide = -1;
   GutterMarker.prototype.point = true;
 
-  // node_modules/@lezer/common/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@lezer/common/dist/index.js
   var DefaultBufferLength = 1024;
   var nextPropID = 0;
   var Range2 = class {
@@ -14976,7 +14977,7 @@ var SqlEditorBundle = (() => {
   };
   var stoppedInner = new NodeProp({ perNode: true });
 
-  // node_modules/@lezer/highlight/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@lezer/highlight/dist/index.js
   var nextTagID = 0;
   var Tag = class _Tag {
     /**
@@ -15700,7 +15701,7 @@ var SqlEditorBundle = (() => {
     { tag: tags.punctuation, class: "tok-punctuation" }
   ]);
 
-  // node_modules/@codemirror/language/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/language/dist/index.js
   var _a;
   var languageDataProp = /* @__PURE__ */ new NodeProp();
   function defineLanguageFacet(baseData) {
@@ -16831,7 +16832,7 @@ var SqlEditorBundle = (() => {
     auto: /* @__PURE__ */ Decoration.mark({ class: "cm-iso", inclusive: true, attributes: { dir: "auto" }, bidiIsolate: null })
   };
 
-  // node_modules/@codemirror/commands/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/commands/dist/index.js
   var toggleComment = (target) => {
     let { state } = target, line = state.doc.lineAt(state.selection.main.from), config = getConfig(target.state, line.from);
     return config.line ? toggleLineComment(target) : config.block ? toggleBlockCommentByLine(target) : false;
@@ -17926,7 +17927,7 @@ var SqlEditorBundle = (() => {
   ].concat(standardKeymap);
   var indentWithTab = { key: "Tab", run: indentMore, shift: indentLess };
 
-  // node_modules/@codemirror/autocomplete/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/autocomplete/dist/index.js
   var CompletionContext = class {
     /**
     Create a new completion context. (Mostly useful for testing
@@ -19300,7 +19301,7 @@ var SqlEditorBundle = (() => {
   ];
   var completionKeymapExt = /* @__PURE__ */ Prec.highest(/* @__PURE__ */ keymap.computeN([completionConfig], (state) => state.facet(completionConfig).defaultKeymap ? [completionKeymap] : []));
 
-  // node_modules/codemirror/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/codemirror/dist/index.js
   var minimalSetup = /* @__PURE__ */ (() => [
     highlightSpecialChars(),
     history(),
@@ -19312,7 +19313,7 @@ var SqlEditorBundle = (() => {
     ])
   ])();
 
-  // node_modules/@lezer/lr/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@lezer/lr/dist/index.js
   var Stack = class _Stack {
     /**
     @internal
@@ -21076,7 +21077,7 @@ var SqlEditorBundle = (() => {
     return spec.get;
   }
 
-  // node_modules/@codemirror/lang-sql/dist/index.js
+  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/lang-sql/dist/index.js
   var whitespace = 36;
   var LineComment = 1;
   var BlockComment = 2;
@@ -21791,9 +21792,213 @@ var SqlEditorBundle = (() => {
     plsqlQuotingMechanism: true
   });
 
-  // src/sql-editor.js
+  // ConsoleApp1/ConsoleApp1/client/src/sql-editor.js
   var views = /* @__PURE__ */ new WeakMap();
   var sqlLanguage = new Compartment();
+  var databaseColumnCache = /* @__PURE__ */ new WeakMap();
+  var SQL_CLAUSE_STOP_WORDS = /* @__PURE__ */ new Set([
+    "WHERE",
+    "ON",
+    "GROUP",
+    "ORDER",
+    "HAVING",
+    "LIMIT",
+    "OFFSET",
+    "FETCH",
+    "INNER",
+    "LEFT",
+    "RIGHT",
+    "FULL",
+    "CROSS",
+    "OUTER",
+    "JOIN",
+    "UNION",
+    "SET",
+    "VALUES",
+    "SELECT",
+    "FROM",
+    "INTO",
+    "AS"
+  ]);
+  function stripIdentifierQuotes(name2) {
+    return String(name2 || "").replace(/^[`"[]|[`"\]]$/g, "");
+  }
+  function getDatabaseColumnCache(database) {
+    if (!database) return null;
+    let cached = databaseColumnCache.get(database);
+    if (cached) return cached;
+    const byName = /* @__PURE__ */ new Map();
+    const byShortName = /* @__PURE__ */ new Map();
+    const addObject = (name2, columns) => {
+      const cleanName = stripIdentifierQuotes(name2);
+      const cols = (columns || []).map((col) => ({
+        label: col.columnName,
+        detail: `${cleanName}${col.columnType || col.dataType ? ` \xB7 ${col.columnType || col.dataType}` : ""}`,
+        type: "property",
+        boost: 99
+      }));
+      const entry = { tableName: cleanName, columns: cols };
+      byName.set(cleanName.toLowerCase(), entry);
+      const dot = cleanName.lastIndexOf(".");
+      const shortName = dot >= 0 ? cleanName.slice(dot + 1) : cleanName;
+      if (!byShortName.has(shortName.toLowerCase())) {
+        byShortName.set(shortName.toLowerCase(), entry);
+      }
+    };
+    for (const table of database.tables || []) addObject(table.tableName, table.columns);
+    for (const view of database.views || []) addObject(view.viewName, view.columns);
+    cached = { byName, byShortName };
+    databaseColumnCache.set(database, cached);
+    return cached;
+  }
+  function getStatementSlice(docText, pos) {
+    let start = 0;
+    let end = docText.length;
+    let quote = "";
+    let inBracket = false;
+    let lineComment = false;
+    let blockComment = false;
+    for (let i = 0; i < docText.length; i++) {
+      const ch = docText[i];
+      const next = docText[i + 1] || "";
+      if (lineComment) {
+        if (ch === "\r" || ch === "\n") lineComment = false;
+        continue;
+      }
+      if (blockComment) {
+        if (ch === "*" && next === "/") {
+          i++;
+          blockComment = false;
+        }
+        continue;
+      }
+      if (inBracket) {
+        if (ch === "]") {
+          if (next === "]") i++;
+          else inBracket = false;
+        }
+        continue;
+      }
+      if (quote) {
+        if (ch === "\\" && next) i++;
+        else if (ch === quote) {
+          if (next === quote) i++;
+          else quote = "";
+        }
+        continue;
+      }
+      if (ch === "-" && next === "-" || ch === "#") {
+        lineComment = true;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        blockComment = true;
+        i++;
+        continue;
+      }
+      if (ch === "[") {
+        inBracket = true;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        quote = ch;
+        continue;
+      }
+      if (ch === ";") {
+        if (i < pos) start = i + 1;
+        else {
+          end = i;
+          break;
+        }
+      }
+    }
+    return { text: docText.slice(start, end), offset: start };
+  }
+  function maskStringsAndComments(sqlText) {
+    return sqlText.replace(/\/\*[\s\S]*?\*\//g, (m) => " ".repeat(m.length)).replace(/(?:--|#)[^\r\n]*/g, (m) => " ".repeat(m.length)).replace(/'(?:''|\\.|[^'\\])*'/g, (m) => " ".repeat(m.length));
+  }
+  function extractFromTables(statementSql) {
+    const masked = maskStringsAndComments(statementSql);
+    const refs = [];
+    const regex = /\b(?:FROM|JOIN)\s+((?:[`"\[]?[\w$]+[`"\]]?\.)?[`"\[]?[\w$]+[`"\]]?)(?:\s+(?:AS\s+)?([`"\[]?[\w$]+[`"\]]?))?/gi;
+    let match;
+    while ((match = regex.exec(masked)) !== null) {
+      const rawTable = match[1].split(".").map(stripIdentifierQuotes).join(".");
+      const rawAlias = match[2] ? stripIdentifierQuotes(match[2]) : "";
+      const alias = rawAlias && !SQL_CLAUSE_STOP_WORDS.has(rawAlias.toUpperCase()) ? rawAlias : "";
+      refs.push({ tableName: rawTable, alias });
+    }
+    return refs;
+  }
+  function isColumnClauseContext(maskedBeforeCursor) {
+    const withoutTrailingIdent = maskedBeforeCursor.replace(/(?:[`"\[]?[\w$]+[`"\]]?\.)?[\w$]*$/, "");
+    const clauseMatches = [...withoutTrailingIdent.matchAll(/\b(SELECT|FROM|JOIN|WHERE|AND|OR|ON|HAVING|SET|GROUP\s+BY|ORDER\s+BY|INTO|UPDATE)\b/gi)];
+    if (!clauseMatches.length) return false;
+    const lastClause = clauseMatches[clauseMatches.length - 1][1].replace(/\s+/g, " ").toUpperCase();
+    if (lastClause === "FROM" || lastClause === "JOIN" || lastClause === "INTO" || lastClause === "UPDATE") {
+      return false;
+    }
+    return ["WHERE", "AND", "OR", "ON", "HAVING", "SET", "GROUP BY", "ORDER BY"].includes(lastClause);
+  }
+  function resolveTableEntry(cache, name2) {
+    if (!cache || !name2) return null;
+    const key = name2.toLowerCase();
+    if (cache.byName.has(key)) return cache.byName.get(key);
+    const dot = key.lastIndexOf(".");
+    const shortKey = dot >= 0 ? key.slice(dot + 1) : key;
+    return cache.byShortName.get(shortKey) || null;
+  }
+  function statementColumnCompletionSource(getContext) {
+    return (context) => {
+      const current = getContext();
+      const cache = getDatabaseColumnCache(current?.database);
+      if (!cache) return null;
+      const docText = context.state.doc.toString();
+      const { text: stmtText, offset } = getStatementSlice(docText, context.pos);
+      const localPos = Math.max(0, context.pos - offset);
+      const beforeCursor = stmtText.slice(0, localPos);
+      const fromTables = extractFromTables(stmtText);
+      if (!fromTables.length) return null;
+      const maskedBefore = maskStringsAndComments(beforeCursor);
+      const dotMatch = beforeCursor.match(/([`"\[]?[\w$]+[`"\]]?)\.([\w$]*)$/);
+      if (dotMatch) {
+        const qualifier = stripIdentifierQuotes(dotMatch[1]);
+        const partial = dotMatch[2] || "";
+        const ref = fromTables.find(
+          (r) => r.alias && r.alias.toLowerCase() === qualifier.toLowerCase() || r.tableName.toLowerCase() === qualifier.toLowerCase() || r.tableName.split(".").pop().toLowerCase() === qualifier.toLowerCase()
+        );
+        const entry = resolveTableEntry(cache, ref ? ref.tableName : qualifier);
+        if (!entry?.columns.length) return null;
+        return {
+          from: context.pos - partial.length,
+          options: entry.columns,
+          validFor: /^[\w$]*$/
+        };
+      }
+      if (!isColumnClauseContext(maskedBefore)) return null;
+      const wordMatch = beforeCursor.match(/[\w$]*$/);
+      const word = wordMatch ? wordMatch[0] : "";
+      if (!word && !context.explicit) return null;
+      const seen = /* @__PURE__ */ new Set();
+      const options = [];
+      for (const ref of fromTables) {
+        const entry = resolveTableEntry(cache, ref.tableName);
+        if (!entry) continue;
+        for (const col of entry.columns) {
+          const dedupKey = `${entry.tableName}.${col.label}`.toLowerCase();
+          if (seen.has(dedupKey)) continue;
+          seen.add(dedupKey);
+          options.push(col);
+        }
+      }
+      if (!options.length) return null;
+      return {
+        from: context.pos - word.length,
+        options,
+        validFor: /^[\w$]*$/
+      };
+    };
+  }
   function routineCompletionSource(getDatabase) {
     return (context) => {
       const word = context.matchBefore(/[\w$]+/);
@@ -21810,8 +22015,13 @@ var SqlEditorBundle = (() => {
       return { from: word ? word.from : context.pos, options, validFor: /^[\w$.]*$/ };
     };
   }
+  var HeidiMSSQL = SQLDialect.define({
+    ...MSSQL.spec,
+    identifierQuotes: '["',
+    caseInsensitiveIdentifiers: true
+  });
   function dialectFor(provider) {
-    if (provider === "SqlServer") return MSSQL;
+    if (provider === "SqlServer") return HeidiMSSQL;
     if (provider === "PostgreSql") return PostgreSQL;
     return MySQL;
   }
@@ -21842,13 +22052,28 @@ var SqlEditorBundle = (() => {
             const current = getContext();
             return current ? keywordCompletionSource(dialectFor(current.provider))(context) : null;
           },
+          statementColumnCompletionSource(getContext),
           (context) => {
             const current = getContext();
-            return current?.database ? schemaCompletionSource({ dialect: dialectFor(current.provider), schema: schemaFor(current.database) })(context) : null;
+            return current?.database ? schemaCompletionSource({
+              dialect: dialectFor(current.provider),
+              schema: schemaFor(current.database),
+              defaultSchema: defaultSchemaFor(current.provider, current.database)
+            })(context) : null;
           },
           routineCompletionSource(() => getContext()?.database)
         ] }),
+        EditorView.updateListener.of((update2) => {
+          if (update2.docChanged) {
+            host.dispatchEvent(new CustomEvent("sql-doc-changed", { bubbles: true }));
+          }
+        }),
         EditorView.domEventHandlers({ keydown: (event, view) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey) || event.key === "F9") {
+            event.preventDefault();
+            host.dispatchEvent(new CustomEvent("sql-execute-shortcut", { bubbles: true }));
+            return true;
+          }
           if (event.key === "Tab" && !event.shiftKey) {
             event.preventDefault();
             view.dispatch(view.state.replaceSelection("	"));
@@ -21863,6 +22088,11 @@ var SqlEditorBundle = (() => {
     update(host, getContext);
     return sqlEditor;
   }
+  function defaultSchemaFor(provider, database) {
+    if (provider === "PostgreSql") return "public";
+    if (provider === "SqlServer") return "dbo";
+    return database?.databaseName;
+  }
   function update(host, getContext) {
     const view = views.get(host);
     if (!view) return;
@@ -21870,11 +22100,20 @@ var SqlEditorBundle = (() => {
     const database = context?.database;
     if (!database) return;
     view.dispatch({
-      effects: sqlLanguage.reconfigure(sql({ dialect: dialectFor(context.provider), schema: schemaFor(database) }))
+      effects: sqlLanguage.reconfigure(sql({
+        dialect: dialectFor(context.provider),
+        schema: schemaFor(database),
+        defaultSchema: defaultSchemaFor(context.provider, database)
+      }))
     });
   }
   function getValue(host) {
     return views.get(host)?.state.doc.toString() || "";
+  }
+  function getSelectedText(host) {
+    const view = views.get(host);
+    if (!view) return "";
+    return view.state.selection.ranges.filter((range) => !range.empty).map((range) => view.state.sliceDoc(range.from, range.to)).join("\n").trim();
   }
   function setValue(host, value) {
     const view = views.get(host);

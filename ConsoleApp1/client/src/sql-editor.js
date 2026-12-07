@@ -1,12 +1,202 @@
 import { EditorView, minimalSetup } from "codemirror";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { indentWithTab } from "@codemirror/commands";
-import { sql, schemaCompletionSource, keywordCompletionSource, MySQL, PostgreSQL, MSSQL } from "@codemirror/lang-sql";
+import { sql, schemaCompletionSource, keywordCompletionSource, MySQL, PostgreSQL, MSSQL, SQLDialect } from "@codemirror/lang-sql";
 import { Compartment } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 
 const views = new WeakMap();
 const sqlLanguage = new Compartment();
+const databaseColumnCache = new WeakMap();
+
+const SQL_CLAUSE_STOP_WORDS = new Set([
+  "WHERE", "ON", "GROUP", "ORDER", "HAVING", "LIMIT", "OFFSET", "FETCH",
+  "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "JOIN", "UNION",
+  "SET", "VALUES", "SELECT", "FROM", "INTO", "AS"
+]);
+
+function stripIdentifierQuotes(name) {
+  return String(name || "").replace(/^[`"[]|[`"\]]$/g, "");
+}
+
+function getDatabaseColumnCache(database) {
+  if (!database) return null;
+  let cached = databaseColumnCache.get(database);
+  if (cached) return cached;
+
+  const byName = new Map();
+  const byShortName = new Map();
+  const addObject = (name, columns) => {
+    const cleanName = stripIdentifierQuotes(name);
+    const cols = (columns || []).map((col) => ({
+      label: col.columnName,
+      detail: `${cleanName}${col.columnType || col.dataType ? ` · ${col.columnType || col.dataType}` : ""}`,
+      type: "property",
+      boost: 99
+    }));
+    const entry = { tableName: cleanName, columns: cols };
+    byName.set(cleanName.toLowerCase(), entry);
+    const dot = cleanName.lastIndexOf(".");
+    const shortName = dot >= 0 ? cleanName.slice(dot + 1) : cleanName;
+    if (!byShortName.has(shortName.toLowerCase())) {
+      byShortName.set(shortName.toLowerCase(), entry);
+    }
+  };
+
+  for (const table of database.tables || []) addObject(table.tableName, table.columns);
+  for (const view of database.views || []) addObject(view.viewName, view.columns);
+
+  cached = { byName, byShortName };
+  databaseColumnCache.set(database, cached);
+  return cached;
+}
+
+function getStatementSlice(docText, pos) {
+  let start = 0;
+  let end = docText.length;
+  let quote = "";
+  let inBracket = false;
+  let lineComment = false;
+  let blockComment = false;
+
+  for (let i = 0; i < docText.length; i++) {
+    const ch = docText[i];
+    const next = docText[i + 1] || "";
+    if (lineComment) {
+      if (ch === "\r" || ch === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === "*" && next === "/") { i++; blockComment = false; }
+      continue;
+    }
+    if (inBracket) {
+      if (ch === "]") {
+        if (next === "]") i++;
+        else inBracket = false;
+      }
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\" && next) i++;
+      else if (ch === quote) {
+        if (next === quote) i++;
+        else quote = "";
+      }
+      continue;
+    }
+    if ((ch === "-" && next === "-") || ch === "#") { lineComment = true; continue; }
+    if (ch === "/" && next === "*") { blockComment = true; i++; continue; }
+    if (ch === "[") { inBracket = true; continue; }
+    if (ch === "'" || ch === '"' || ch === "`") { quote = ch; continue; }
+    if (ch === ";") {
+      if (i < pos) start = i + 1;
+      else { end = i; break; }
+    }
+  }
+  return { text: docText.slice(start, end), offset: start };
+}
+
+function maskStringsAndComments(sqlText) {
+  return sqlText
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => " ".repeat(m.length))
+    .replace(/(?:--|#)[^\r\n]*/g, (m) => " ".repeat(m.length))
+    .replace(/'(?:''|\\.|[^'\\])*'/g, (m) => " ".repeat(m.length));
+}
+
+function extractFromTables(statementSql) {
+  const masked = maskStringsAndComments(statementSql);
+  const refs = [];
+  const regex = /\b(?:FROM|JOIN)\s+((?:[`"\[]?[\w$]+[`"\]]?\.)?[`"\[]?[\w$]+[`"\]]?)(?:\s+(?:AS\s+)?([`"\[]?[\w$]+[`"\]]?))?/gi;
+  let match;
+  while ((match = regex.exec(masked)) !== null) {
+    const rawTable = match[1].split(".").map(stripIdentifierQuotes).join(".");
+    const rawAlias = match[2] ? stripIdentifierQuotes(match[2]) : "";
+    const alias = rawAlias && !SQL_CLAUSE_STOP_WORDS.has(rawAlias.toUpperCase()) ? rawAlias : "";
+    refs.push({ tableName: rawTable, alias });
+  }
+  return refs;
+}
+
+function isColumnClauseContext(maskedBeforeCursor) {
+  const withoutTrailingIdent = maskedBeforeCursor.replace(/(?:[`"\[]?[\w$]+[`"\]]?\.)?[\w$]*$/, "");
+  const clauseMatches = [...withoutTrailingIdent.matchAll(/\b(SELECT|FROM|JOIN|WHERE|AND|OR|ON|HAVING|SET|GROUP\s+BY|ORDER\s+BY|INTO|UPDATE)\b/gi)];
+  if (!clauseMatches.length) return false;
+  const lastClause = clauseMatches[clauseMatches.length - 1][1].replace(/\s+/g, " ").toUpperCase();
+  if (lastClause === "FROM" || lastClause === "JOIN" || lastClause === "INTO" || lastClause === "UPDATE") {
+    return false;
+  }
+  return ["WHERE", "AND", "OR", "ON", "HAVING", "SET", "GROUP BY", "ORDER BY"].includes(lastClause);
+}
+
+function resolveTableEntry(cache, name) {
+  if (!cache || !name) return null;
+  const key = name.toLowerCase();
+  if (cache.byName.has(key)) return cache.byName.get(key);
+  const dot = key.lastIndexOf(".");
+  const shortKey = dot >= 0 ? key.slice(dot + 1) : key;
+  return cache.byShortName.get(shortKey) || null;
+}
+
+function statementColumnCompletionSource(getContext) {
+  return (context) => {
+    const current = getContext();
+    const cache = getDatabaseColumnCache(current?.database);
+    if (!cache) return null;
+
+    const docText = context.state.doc.toString();
+    const { text: stmtText, offset } = getStatementSlice(docText, context.pos);
+    const localPos = Math.max(0, context.pos - offset);
+    const beforeCursor = stmtText.slice(0, localPos);
+    const fromTables = extractFromTables(stmtText);
+    if (!fromTables.length) return null;
+
+    const maskedBefore = maskStringsAndComments(beforeCursor);
+    const dotMatch = beforeCursor.match(/([`"\[]?[\w$]+[`"\]]?)\.([\w$]*)$/);
+    if (dotMatch) {
+      const qualifier = stripIdentifierQuotes(dotMatch[1]);
+      const partial = dotMatch[2] || "";
+      const ref = fromTables.find((r) =>
+        (r.alias && r.alias.toLowerCase() === qualifier.toLowerCase()) ||
+        r.tableName.toLowerCase() === qualifier.toLowerCase() ||
+        r.tableName.split(".").pop().toLowerCase() === qualifier.toLowerCase()
+      );
+      const entry = resolveTableEntry(cache, ref ? ref.tableName : qualifier);
+      if (!entry?.columns.length) return null;
+      return {
+        from: context.pos - partial.length,
+        options: entry.columns,
+        validFor: /^[\w$]*$/
+      };
+    }
+
+    if (!isColumnClauseContext(maskedBefore)) return null;
+
+    const wordMatch = beforeCursor.match(/[\w$]*$/);
+    const word = wordMatch ? wordMatch[0] : "";
+    if (!word && !context.explicit) return null;
+
+    const seen = new Set();
+    const options = [];
+    for (const ref of fromTables) {
+      const entry = resolveTableEntry(cache, ref.tableName);
+      if (!entry) continue;
+      for (const col of entry.columns) {
+        const dedupKey = `${entry.tableName}.${col.label}`.toLowerCase();
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        options.push(col);
+      }
+    }
+
+    if (!options.length) return null;
+    return {
+      from: context.pos - word.length,
+      options,
+      validFor: /^[\w$]*$/
+    };
+  };
+}
 
 function routineCompletionSource(getDatabase) {
   return (context) => {
@@ -25,8 +215,14 @@ function routineCompletionSource(getDatabase) {
   };
 }
 
+const HeidiMSSQL = SQLDialect.define({
+  ...MSSQL.spec,
+  identifierQuotes: '["',
+  caseInsensitiveIdentifiers: true
+});
+
 function dialectFor(provider) {
-  if (provider === "SqlServer") return MSSQL;
+  if (provider === "SqlServer") return HeidiMSSQL;
   if (provider === "PostgreSql") return PostgreSQL;
   return MySQL;
 }
@@ -59,15 +255,30 @@ export function create(host, initialValue, getContext) {
           const current = getContext();
           return current ? keywordCompletionSource(dialectFor(current.provider))(context) : null;
         },
+        statementColumnCompletionSource(getContext),
         (context) => {
           const current = getContext();
           return current?.database
-            ? schemaCompletionSource({ dialect: dialectFor(current.provider), schema: schemaFor(current.database) })(context)
+            ? schemaCompletionSource({
+                dialect: dialectFor(current.provider),
+                schema: schemaFor(current.database),
+                defaultSchema: defaultSchemaFor(current.provider, current.database)
+              })(context)
             : null;
         },
         routineCompletionSource(() => getContext()?.database)
       ] }),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          host.dispatchEvent(new CustomEvent("sql-doc-changed", { bubbles: true }));
+        }
+      }),
       EditorView.domEventHandlers({ keydown: (event, view) => {
+        if ((event.key === "Enter" && (event.ctrlKey || event.metaKey)) || event.key === "F9") {
+          event.preventDefault();
+          host.dispatchEvent(new CustomEvent("sql-execute-shortcut", { bubbles: true }));
+          return true;
+        }
         if (event.key === "Tab" && !event.shiftKey) {
           event.preventDefault();
           view.dispatch(view.state.replaceSelection("\t"));
@@ -83,6 +294,12 @@ export function create(host, initialValue, getContext) {
   return sqlEditor;
 }
 
+function defaultSchemaFor(provider, database) {
+  if (provider === "PostgreSql") return "public";
+  if (provider === "SqlServer") return "dbo";
+  return database?.databaseName;
+}
+
 export function update(host, getContext) {
   const view = views.get(host);
   if (!view) return;
@@ -90,12 +307,26 @@ export function update(host, getContext) {
   const database = context?.database;
   if (!database) return;
   view.dispatch({
-    effects: sqlLanguage.reconfigure(sql({ dialect: dialectFor(context.provider), schema: schemaFor(database) }))
+    effects: sqlLanguage.reconfigure(sql({
+      dialect: dialectFor(context.provider),
+      schema: schemaFor(database),
+      defaultSchema: defaultSchemaFor(context.provider, database)
+    }))
   });
 }
 
 export function getValue(host) {
   return views.get(host)?.state.doc.toString() || "";
+}
+
+export function getSelectedText(host) {
+  const view = views.get(host);
+  if (!view) return "";
+  return view.state.selection.ranges
+    .filter((range) => !range.empty)
+    .map((range) => view.state.sliceDoc(range.from, range.to))
+    .join("\n")
+    .trim();
 }
 
 export function setValue(host, value) {

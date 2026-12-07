@@ -30,7 +30,7 @@ public sealed class ReadOnlySqlRunner(EngineConfig config)
         "REVOKE"
     };
 
-    public EngineResult RunQuery(SqlQueryRequest request)
+    public EngineResult RunQuery(SqlQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -74,10 +74,16 @@ public sealed class ReadOnlySqlRunner(EngineConfig config)
 
             var rows = new List<Dictionary<string, object?>>();
             bool truncated;
+            cancellationToken.ThrowIfCancellationRequested();
+            using (CancellationTokenRegistration cancelRegistration = cancellationToken.Register(() =>
+                   {
+                       try { command.Cancel(); } catch { }
+                   }))
             using (DbDataReader reader = command.ExecuteReader())
             {
                 while (rows.Count < MaximumReturnedRows && reader.Read())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var row = new Dictionary<string, object?>(reader.FieldCount, StringComparer.OrdinalIgnoreCase);
                     for (int index = 0; index < reader.FieldCount; index++)
                     {
@@ -114,10 +120,132 @@ public sealed class ReadOnlySqlRunner(EngineConfig config)
                 }
             };
         }
+        catch (OperationCanceledException)
+        {
+            return EngineResult.Fail(EngineOperation.Select, "Query cancelled by user.");
+        }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or DbException)
         {
-            return EngineResult.Fail(EngineOperation.Select, ex.Message);
+            return EngineResult.Fail(
+                EngineOperation.Select,
+                cancellationToken.IsCancellationRequested ? "Query cancelled by user." : ex.Message);
         }
+    }
+
+    public EngineResult ExplainQuery(SqlQueryRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.Sql);
+            DatabaseProvider provider = config.ResolveProvider(request.Connection);
+            ValidateDatabase(request.DatabaseName);
+
+            string sourceSql = StripLeadingExplain(request.Sql);
+            (string sql, Dictionary<string, object?> parameters) = PrepareQuery(sourceSql, request.Parameters);
+            string connectionString = config.ResolveConnectionString(request.Connection);
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+
+            using DbConnection connection = adapter.CreateConnection(connectionString, request.DatabaseName);
+            connection.Open();
+
+            var rows = new List<Dictionary<string, object?>>();
+            bool showPlanEnabled = false;
+            try
+            {
+                if (provider == DatabaseProvider.SqlServer)
+                {
+                    using DbCommand showPlanOn = connection.CreateCommand();
+                    showPlanOn.CommandText = "SET SHOWPLAN_ALL ON;";
+                    showPlanOn.CommandTimeout = CommandTimeoutSeconds;
+                    showPlanOn.ExecuteNonQuery();
+                    showPlanEnabled = true;
+                }
+
+                using DbCommand command = connection.CreateCommand();
+                command.CommandText = provider == DatabaseProvider.SqlServer ? sql : $"EXPLAIN {sql}";
+                command.CommandTimeout = CommandTimeoutSeconds;
+
+                foreach (KeyValuePair<string, object?> parameter in parameters)
+                {
+                    DbParameter dbParameter = command.CreateParameter();
+                    dbParameter.ParameterName = "@" + parameter.Key;
+                    dbParameter.Value = JsonValueNormalizer.Normalize(parameter.Value) ?? DBNull.Value;
+                    command.Parameters.Add(dbParameter);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                using CancellationTokenRegistration cancelRegistration = cancellationToken.Register(() =>
+                {
+                    try { command.Cancel(); } catch { }
+                });
+                using DbDataReader reader = command.ExecuteReader();
+                while (rows.Count < MaximumReturnedRows && reader.Read())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var row = new Dictionary<string, object?>(reader.FieldCount, StringComparer.OrdinalIgnoreCase);
+                    for (int index = 0; index < reader.FieldCount; index++)
+                    {
+                        row[reader.GetName(index)] = reader.IsDBNull(index) ? null : reader.GetValue(index);
+                    }
+
+                    rows.Add(row);
+                }
+            }
+            finally
+            {
+                if (showPlanEnabled)
+                {
+                    try
+                    {
+                        using DbCommand showPlanOff = connection.CreateCommand();
+                        showPlanOff.CommandText = "SET SHOWPLAN_ALL OFF;";
+                        showPlanOff.CommandTimeout = CommandTimeoutSeconds;
+                        showPlanOff.ExecuteNonQuery();
+                    }
+                    catch (DbException)
+                    {
+                    }
+                }
+            }
+
+            return new EngineResult
+            {
+                Success = true,
+                Operation = EngineOperation.Select,
+                Rows = rows,
+                AffectedRows = rows.Count,
+                GeneratedSql = new GeneratedSqlCommand
+                {
+                    Sql = provider == DatabaseProvider.SqlServer ? sql : $"EXPLAIN {sql}",
+                    Parameters = parameters
+                }
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            return EngineResult.Fail(EngineOperation.Select, "Query cancelled by user.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or DbException)
+        {
+            return EngineResult.Fail(
+                EngineOperation.Select,
+                cancellationToken.IsCancellationRequested ? "Query cancelled by user." : ex.Message);
+        }
+    }
+
+    private static string StripLeadingExplain(string source)
+    {
+        string trimmed = source.TrimStart();
+        if (trimmed.StartsWith("EXPLAIN", StringComparison.OrdinalIgnoreCase) &&
+            (trimmed.Length == 7 || char.IsWhiteSpace(trimmed[7])))
+        {
+            return trimmed[7..].TrimStart();
+        }
+
+        return source;
     }
 
     internal static (string Sql, Dictionary<string, object?> Parameters) PrepareQuery(

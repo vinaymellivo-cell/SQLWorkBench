@@ -273,6 +273,222 @@ public sealed class DatabaseEngine
         }
     }
 
+    public TableIndexResult PreviewTableIndex(TableIndexRequest request)
+    {
+        try
+        {
+            (IReadOnlyList<string> statements, string description, _, _, _, _) = BuildTableIndexPlan(request);
+            return new TableIndexResult
+            {
+                Success = true,
+                Sql = string.Join(Environment.NewLine, statements),
+                Description = description
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new TableIndexResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public TableIndexResult ApplyTableIndex(TableIndexRequest request)
+    {
+        int appliedStatements = 0;
+        IReadOnlyList<string> statements = [];
+        string? description = null;
+        DatabaseProvider provider = default;
+        string connectionString = string.Empty;
+        string databaseName = string.Empty;
+        string tableName = string.Empty;
+        bool hasPlan = false;
+
+        try
+        {
+            if (!_config.AllowWriteOperations)
+            {
+                throw new InvalidOperationException("Index changes are disabled by configuration (AllowWriteOperations = false).");
+            }
+
+            (statements, description, provider, connectionString, databaseName, tableName) = BuildTableIndexPlan(request);
+            hasPlan = true;
+
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+            if (adapter.IsSystemDatabase(databaseName))
+            {
+                throw new InvalidOperationException($"Database '{databaseName}' is a system database and cannot be altered.");
+            }
+
+            using (DbConnection connection = adapter.CreateConnection(connectionString, databaseName))
+            {
+                connection.Open();
+                foreach (string statement in statements)
+                {
+                    using DbCommand command = connection.CreateCommand();
+                    command.CommandText = statement;
+                    command.ExecuteNonQuery();
+                    appliedStatements++;
+                }
+            }
+
+            _schemaCache.ClearCache(provider, databaseName, tableName);
+            TableSchema refreshed = _schemaReader.ReadTable(provider, connectionString, databaseName, tableName);
+            return new TableIndexResult
+            {
+                Success = true,
+                Applied = true,
+                Sql = string.Join(Environment.NewLine, statements),
+                AppliedStatements = appliedStatements,
+                Description = description,
+                Schema = refreshed
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            if (hasPlan && appliedStatements > 0)
+            {
+                _schemaCache.ClearCache(provider, databaseName, tableName);
+            }
+
+            return new TableIndexResult
+            {
+                Success = false,
+                Sql = statements.Count > 0 ? string.Join(Environment.NewLine, statements) : null,
+                AppliedStatements = appliedStatements,
+                Description = description,
+                Error = ex.Message
+            };
+        }
+    }
+
+    private (IReadOnlyList<string> Statements, string Description, DatabaseProvider Provider, string ConnectionString, string DatabaseName, string TableName)
+        BuildTableIndexPlan(TableIndexRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+
+        DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+        ValidateAllowedDatabase(request.DatabaseName);
+        string connectionString = _config.ResolveConnectionString(request.Connection);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName, forceReload: true);
+        if (!IsBaseTable(table))
+        {
+            throw new InvalidOperationException("Only base table indexes can be modified.");
+        }
+
+        (IReadOnlyList<string> statements, string description) = TableIndexSqlBuilder.Build(adapter, request.DatabaseName, table, request);
+        return (statements, description, provider, connectionString, request.DatabaseName, table.TableName);
+    }
+
+    public TableConstraintResult PreviewTableConstraint(TableConstraintRequest request)
+    {
+        try
+        {
+            (IReadOnlyList<string> statements, string description, _, _, _, _) = BuildTableConstraintPlan(request);
+            return new TableConstraintResult
+            {
+                Success = true,
+                Sql = string.Join(Environment.NewLine, statements),
+                Description = description
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new TableConstraintResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public TableConstraintResult ApplyTableConstraint(TableConstraintRequest request)
+    {
+        int appliedStatements = 0;
+        IReadOnlyList<string> statements = [];
+        string? description = null;
+        DatabaseProvider provider = default;
+        string connectionString = string.Empty;
+        string databaseName = string.Empty;
+        string tableName = string.Empty;
+        bool hasPlan = false;
+
+        try
+        {
+            if (!_config.AllowWriteOperations)
+            {
+                throw new InvalidOperationException("Constraint changes are disabled by configuration (AllowWriteOperations = false).");
+            }
+
+            (statements, description, provider, connectionString, databaseName, tableName) = BuildTableConstraintPlan(request);
+            hasPlan = true;
+
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+            if (adapter.IsSystemDatabase(databaseName))
+            {
+                throw new InvalidOperationException($"Database '{databaseName}' is a system database and cannot be altered.");
+            }
+
+            using (DbConnection connection = adapter.CreateConnection(connectionString, databaseName))
+            {
+                connection.Open();
+                foreach (string statement in statements)
+                {
+                    using DbCommand command = connection.CreateCommand();
+                    command.CommandText = statement;
+                    command.ExecuteNonQuery();
+                    appliedStatements++;
+                }
+            }
+
+            _schemaCache.ClearCache(provider, databaseName, tableName);
+            TableSchema refreshed = _schemaReader.ReadTable(provider, connectionString, databaseName, tableName);
+            return new TableConstraintResult
+            {
+                Success = true,
+                Applied = true,
+                Sql = string.Join(Environment.NewLine, statements),
+                AppliedStatements = appliedStatements,
+                Description = description,
+                Schema = refreshed
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            if (hasPlan && appliedStatements > 0)
+            {
+                _schemaCache.ClearCache(provider, databaseName, tableName);
+            }
+
+            return new TableConstraintResult
+            {
+                Success = false,
+                Sql = statements.Count > 0 ? string.Join(Environment.NewLine, statements) : null,
+                AppliedStatements = appliedStatements,
+                Description = description,
+                Error = ex.Message
+            };
+        }
+    }
+
+    private (IReadOnlyList<string> Statements, string Description, DatabaseProvider Provider, string ConnectionString, string DatabaseName, string TableName)
+        BuildTableConstraintPlan(TableConstraintRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+
+        DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+        ValidateAllowedDatabase(request.DatabaseName);
+        string connectionString = _config.ResolveConnectionString(request.Connection);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName, forceReload: true);
+        if (!IsBaseTable(table))
+        {
+            throw new InvalidOperationException("Only base table constraints can be modified.");
+        }
+
+        (IReadOnlyList<string> statements, string description) = TableConstraintSqlBuilder.Build(adapter, request.DatabaseName, table, request);
+        return (statements, description, provider, connectionString, request.DatabaseName, table.TableName);
+    }
+
     public DefinitionUpdateResult ApplyDefinition(DefinitionUpdateRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
