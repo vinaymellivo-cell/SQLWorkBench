@@ -165,6 +165,10 @@ internal abstract class DatabaseAdapterBase : IDatabaseAdapter
 
     public abstract string GetListRoutineParametersSql();
 
+    public virtual string GetListTriggersSql() => string.Empty;
+
+    public virtual string? ReadTriggerCreateStatement(DbConnection connection, TriggerSchema trigger) => trigger.Statement;
+
     public virtual bool IsUniqueIndexValue(object rawValue) => Convert.ToBoolean(rawValue);
 
     protected static List<DatabaseSchema> ReadDatabaseNamesFromQuery(

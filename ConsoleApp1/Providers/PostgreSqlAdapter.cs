@@ -225,4 +225,37 @@ internal sealed class PostgreSqlAdapter : DatabaseAdapterBase
         FROM information_schema.parameters
         WHERE specific_schema NOT IN ('information_schema', 'pg_catalog')
         ORDER BY specific_schema, specific_name, ordinal_position";
+
+    public override string GetListTriggersSql() => @"
+        SELECT trigger_schema, trigger_name, event_object_table,
+               action_timing, event_manipulation, NULL::text AS definer, action_statement
+        FROM information_schema.triggers
+        WHERE trigger_schema NOT IN ('information_schema', 'pg_catalog')
+        ORDER BY trigger_schema, trigger_name";
+
+    public override string? ReadTriggerCreateStatement(DbConnection connection, TriggerSchema trigger)
+    {
+        try
+        {
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT pg_get_triggerdef(t.oid, true)
+                FROM pg_trigger t
+                JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE NOT t.tgisinternal
+                  AND n.nspname = @schemaName
+                  AND c.relname = @tableName
+                  AND t.tgname = @triggerName
+                LIMIT 1";
+            AddNamedParameter(command, "schemaName", trigger.SchemaName);
+            AddNamedParameter(command, "tableName", trigger.TableName);
+            AddNamedParameter(command, "triggerName", trigger.Name);
+            return Convert.ToString(command.ExecuteScalar()) ?? trigger.Statement;
+        }
+        catch (DbException)
+        {
+            return trigger.Statement;
+        }
+    }
 }

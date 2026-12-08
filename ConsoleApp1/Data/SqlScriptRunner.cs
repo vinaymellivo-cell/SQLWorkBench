@@ -21,6 +21,367 @@ public sealed class SqlScriptRunner(EngineConfig config)
         "RENAME"
     };
 
+    public async Task<SqlFileExecutionResult> RunScriptFileAsync(
+        string? connectionName,
+        string databaseName,
+        Stream sqlStream,
+        bool continueOnError = false,
+        bool useTransaction = false,
+        Action<SqlFileProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sqlStream);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        try
+        {
+            if (!config.AllowWriteOperations)
+            {
+                throw new InvalidOperationException(
+                    "Write and script execution are disabled by configuration (AllowWriteOperations = false).");
+            }
+
+            ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+            if (sqlStream.CanSeek && sqlStream.Length == 0)
+            {
+                throw new ArgumentException("The SQL file is empty.");
+            }
+            DatabaseProvider provider = config.ResolveProvider(connectionName);
+            ValidateDatabase(databaseName);
+
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+            if (adapter.IsSystemDatabase(databaseName))
+            {
+                throw new InvalidOperationException(
+                    $"Database '{databaseName}' is a system database and cannot be modified.");
+            }
+
+            string connectionString = config.ResolveConnectionString(connectionName);
+            using DbConnection connection = adapter.CreateConnection(connectionString, databaseName);
+            await connection.OpenAsync(cancellationToken);
+
+            int executed = 0;
+            int failed = 0;
+            int totalAffected = 0;
+            bool hasSchemaChanges = false;
+            string? firstError = null;
+            var samples = new List<string>(5);
+            long totalBytes = sqlStream.CanSeek ? sqlStream.Length : 0;
+            long lastReportMs = 0;
+
+            using DbTransaction? transaction = useTransaction && !continueOnError ? connection.BeginTransaction() : null;
+            try
+            {
+                await foreach (string stmtSql in StreamSqlStatementsAsync(sqlStream, cancellationToken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (samples.Count < 5)
+                    {
+                        samples.Add(stmtSql.Length > 200 ? stmtSql[..200] + "..." : stmtSql);
+                    }
+
+                    if (StartsWithSchemaChangeKeywordStatic(stmtSql))
+                    {
+                        hasSchemaChanges = true;
+                    }
+
+                    using DbCommand cmd = connection.CreateCommand();
+                    cmd.CommandText = stmtSql;
+                    cmd.Transaction = transaction;
+                    cmd.CommandTimeout = 120;
+
+                    using CancellationTokenRegistration cancelReg = cancellationToken.Register(() =>
+                    {
+                        try { cmd.Cancel(); } catch { }
+                    });
+
+                    try
+                    {
+                        int affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
+                        if (affected > 0) totalAffected += affected;
+                        executed++;
+                    }
+                    catch (Exception ex) when (ex is DbException or InvalidOperationException)
+                    {
+                        failed++;
+                        firstError ??= $"Statement #{executed + failed}: {ex.Message}";
+                        if (!continueOnError)
+                        {
+                            throw new InvalidOperationException(firstError, ex);
+                        }
+                    }
+
+                    if (onProgress != null && ((executed + failed) % 25 == 0 || sw.ElapsedMilliseconds - lastReportMs >= 400))
+                    {
+                        lastReportMs = sw.ElapsedMilliseconds;
+                        long bytesRead = sqlStream.CanSeek ? sqlStream.Position : 0;
+                        onProgress(new SqlFileProgress(executed, failed, totalAffected, bytesRead, totalBytes, sw.ElapsedMilliseconds));
+                    }
+                }
+
+                if (executed == 0 && failed == 0)
+                {
+                    throw new ArgumentException("The SQL file does not contain any executable SQL statements.");
+                }
+
+                transaction?.Commit();
+            }
+            catch
+            {
+                try { transaction?.Rollback(); } catch { }
+                throw;
+            }
+
+            return new SqlFileExecutionResult
+            {
+                Success = failed == 0,
+                ExecutedStatements = executed,
+                FailedStatements = failed,
+                TotalAffectedRows = totalAffected,
+                HasSchemaChanges = hasSchemaChanges,
+                DurationMs = sw.ElapsedMilliseconds,
+                Error = firstError,
+                SampleStatements = samples
+            };
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or DbException or OperationCanceledException)
+        {
+            return new SqlFileExecutionResult
+            {
+                Success = false,
+                DurationMs = sw.ElapsedMilliseconds,
+                Error = ex.Message
+            };
+        }
+    }
+
+    internal static async IAsyncEnumerable<string> StreamSqlStatementsAsync(
+        Stream sqlStream,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var reader = new StreamReader(sqlStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
+        var current = new StringBuilder();
+        string delimiter = ";";
+        char quote = '\0';
+        bool inBracket = false;
+        string? dollarTag = null;
+        bool inBlockComment = false;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? line = await reader.ReadLineAsync(cancellationToken);
+            if (line == null) break;
+
+            bool atTopLevel = quote == '\0' && !inBracket && dollarTag == null && !inBlockComment;
+            string trimmedLine = line.Trim();
+
+            if (atTopLevel)
+            {
+                if (trimmedLine.StartsWith("DELIMITER ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string nextDelim = trimmedLine["DELIMITER ".Length..].Trim();
+                    if (!string.IsNullOrEmpty(nextDelim))
+                    {
+                        if (current.Length > 0)
+                        {
+                            string flushed = current.ToString().Trim();
+                            current.Clear();
+                            if (flushed.Length > 0) yield return flushed;
+                        }
+                        delimiter = nextDelim;
+                    }
+                    continue;
+                }
+
+                if (delimiter == ";" && (string.Equals(trimmedLine, "GO", StringComparison.OrdinalIgnoreCase) ||
+                                         string.Equals(trimmedLine, "GO;", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (current.Length > 0)
+                    {
+                        string flushed = current.ToString().Trim();
+                        current.Clear();
+                        if (flushed.Length > 0) yield return flushed;
+                    }
+                    continue;
+                }
+            }
+
+            int i = 0;
+            while (i < line.Length)
+            {
+                char ch = line[i];
+                char next = i + 1 < line.Length ? line[i + 1] : '\0';
+
+                if (inBlockComment)
+                {
+                    current.Append(ch);
+                    if (ch == '*' && next == '/')
+                    {
+                        current.Append(next);
+                        inBlockComment = false;
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    continue;
+                }
+
+                if (dollarTag != null)
+                {
+                    if (line.AsSpan(i).StartsWith(dollarTag, StringComparison.Ordinal))
+                    {
+                        current.Append(dollarTag);
+                        i += dollarTag.Length;
+                        dollarTag = null;
+                        continue;
+                    }
+                    current.Append(ch);
+                    i++;
+                    continue;
+                }
+
+                if (quote != '\0')
+                {
+                    current.Append(ch);
+                    if (ch == '\\' && quote == '\'' && next != '\0')
+                    {
+                        current.Append(next);
+                        i += 2;
+                        continue;
+                    }
+                    if (ch == quote)
+                    {
+                        if (next == quote)
+                        {
+                            current.Append(next);
+                            i += 2;
+                            continue;
+                        }
+                        quote = '\0';
+                    }
+                    i++;
+                    continue;
+                }
+
+                if (inBracket)
+                {
+                    current.Append(ch);
+                    if (ch == ']')
+                    {
+                        if (next == ']')
+                        {
+                            current.Append(next);
+                            i += 2;
+                            continue;
+                        }
+                        inBracket = false;
+                    }
+                    i++;
+                    continue;
+                }
+
+                // Top-level comment checks
+                if (ch == '-' && next == '-')
+                {
+                    current.Append(line.AsSpan(i));
+                    break;
+                }
+                if (ch == '#')
+                {
+                    current.Append(line.AsSpan(i));
+                    break;
+                }
+                if (ch == '/' && next == '*')
+                {
+                    current.Append("/*");
+                    inBlockComment = true;
+                    i += 2;
+                    continue;
+                }
+
+                // Delimiter check
+                if (line.AsSpan(i).StartsWith(delimiter, StringComparison.Ordinal))
+                {
+                    string stmt = current.ToString().Trim();
+                    current.Clear();
+                    if (stmt.Length > 0) yield return stmt;
+                    i += delimiter.Length;
+                    continue;
+                }
+
+                // Enter quotes / brackets / dollar-quotes
+                if (ch is '\'' or '"' or '`')
+                {
+                    quote = ch;
+                    current.Append(ch);
+                    i++;
+                    continue;
+                }
+                if (ch == '[')
+                {
+                    inBracket = true;
+                    current.Append(ch);
+                    i++;
+                    continue;
+                }
+                if (ch == '$' && TryMatchDollarTag(line, i, out string? tag))
+                {
+                    dollarTag = tag;
+                    current.Append(tag);
+                    i += tag!.Length;
+                    continue;
+                }
+
+                current.Append(ch);
+                i++;
+            }
+
+            if (current.Length > 0)
+            {
+                current.Append('\n');
+            }
+        }
+
+        string tail = current.ToString().Trim();
+        if (tail.Length > 0)
+        {
+            yield return tail;
+        }
+    }
+
+    private static bool TryMatchDollarTag(string line, int startIndex, out string? tag)
+    {
+        tag = null;
+        int end = startIndex + 1;
+        while (end < line.Length)
+        {
+            char c = line[end];
+            if (c == '$')
+            {
+                tag = line[startIndex..(end + 1)];
+                return true;
+            }
+            if (!(char.IsLetterOrDigit(c) || c == '_'))
+            {
+                return false;
+            }
+            end++;
+        }
+        return false;
+    }
+
+    private static bool StartsWithSchemaChangeKeywordStatic(string sql)
+    {
+        int i = 0;
+        while (i < sql.Length && char.IsWhiteSpace(sql[i])) i++;
+        int start = i;
+        while (i < sql.Length && char.IsLetter(sql[i])) i++;
+        if (i <= start) return false;
+        string word = sql[start..i];
+        return SchemaChangeKeywords.Contains(word);
+    }
+
     public SqlScriptResult RunScript(SqlQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -202,12 +563,13 @@ public sealed class SqlScriptRunner(EngineConfig config)
 
     internal static List<PreparedSqlStatement> PrepareStatements(
         string source,
-        IReadOnlyDictionary<string, object?> suppliedParameters)
+        IReadOnlyDictionary<string, object?> suppliedParameters,
+        int maxLength = MaximumScriptLength)
     {
         ArgumentNullException.ThrowIfNull(suppliedParameters);
-        if (source.Length > MaximumScriptLength)
+        if (source.Length > maxLength)
         {
-            throw new ArgumentException($"SQL script cannot exceed {MaximumScriptLength:N0} characters.", nameof(source));
+            throw new ArgumentException($"SQL script cannot exceed {maxLength:N0} characters.", nameof(source));
         }
 
         var parameterLookup = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -492,3 +854,23 @@ public sealed class SqlStatementResult
     public bool IsSchemaChange { get; init; }
     public string? Error { get; init; }
 }
+
+public sealed class SqlFileExecutionResult
+{
+    public bool Success { get; init; }
+    public int ExecutedStatements { get; init; }
+    public int FailedStatements { get; init; }
+    public int TotalAffectedRows { get; init; }
+    public bool HasSchemaChanges { get; init; }
+    public long DurationMs { get; init; }
+    public string? Error { get; init; }
+    public List<string> SampleStatements { get; init; } = [];
+}
+
+public sealed record SqlFileProgress(
+    int ExecutedStatements,
+    int FailedStatements,
+    int TotalAffectedRows,
+    long BytesRead,
+    long TotalBytes,
+    long ElapsedMs);

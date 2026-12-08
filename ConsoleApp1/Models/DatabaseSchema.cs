@@ -9,4 +9,5 @@ public sealed class DatabaseSchema
     public List<ViewSchema> Views { get; set; } = [];
     public List<RoutineSchema> Procedures { get; set; } = [];
     public List<RoutineSchema> Functions { get; set; } = [];
+    public List<TriggerSchema> Triggers { get; set; } = [];
 }

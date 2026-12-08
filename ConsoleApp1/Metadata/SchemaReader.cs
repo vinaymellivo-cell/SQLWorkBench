@@ -344,6 +344,7 @@ public sealed class SchemaReader
             // so they remain visible in the explorer for every supported provider.
             ReadViewDefinitions(connection, adapter, database);
             ReadRoutines(connection, adapter, database);
+            ReadTriggers(connection, adapter, database);
         }
 
         if (database.Tables.Count > 0 || database.Views.Count > 0)
@@ -410,6 +411,35 @@ public sealed class SchemaReader
                     Mode = ReadString(reader, 7)
                 });
             }
+        }
+    }
+
+    private static void ReadTriggers(DbConnection connection, IDatabaseAdapter adapter, DatabaseSchema database)
+    {
+        string sql = adapter.GetListTriggersSql();
+        if (string.IsNullOrWhiteSpace(sql)) return;
+
+        using (DbCommand command = CreateRoutineCommand(connection, adapter, database.DatabaseName, sql))
+        using (DbDataReader reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                database.Triggers.Add(new TriggerSchema
+                {
+                    SchemaName = ReadString(reader, 0),
+                    Name = ReadString(reader, 1),
+                    TableName = ReadString(reader, 2),
+                    Timing = ReadString(reader, 3),
+                    Event = ReadString(reader, 4),
+                    Definer = ReadNullableString(reader, 5),
+                    Statement = ReadNullableString(reader, 6)
+                });
+            }
+        }
+
+        foreach (TriggerSchema trigger in database.Triggers)
+        {
+            trigger.CreateSql = adapter.ReadTriggerCreateStatement(connection, trigger);
         }
     }
 
@@ -547,10 +577,13 @@ public sealed class SchemaReader
         IReadOnlyDictionary<string, ViewSchema> viewLookup,
         (string SchemaName, string TableName)? tableFilter)
     {
-        DataTable? schemaColumns = TryGetSchema(connection, "Columns");
-        if (schemaColumns != null && TryReadColumnsFromSchema(schemaColumns, adapter, tableLookup, viewLookup, tableFilter))
+        if (adapter.Provider != DatabaseProvider.SqlServer)
         {
-            return;
+            DataTable? schemaColumns = TryGetSchema(connection, "Columns");
+            if (schemaColumns != null && TryReadColumnsFromSchema(schemaColumns, adapter, tableLookup, viewLookup, tableFilter))
+            {
+                return;
+            }
         }
 
         string query = adapter.GetListColumnsSql(tableFilter.HasValue);

@@ -247,5 +247,31 @@ internal sealed class MySqlAdapter : DatabaseAdapterBase
         WHERE SPECIFIC_SCHEMA = @databaseName
         ORDER BY SPECIFIC_NAME, ORDINAL_POSITION";
 
+    public override string GetListTriggersSql() => @"
+        SELECT TRIGGER_SCHEMA, TRIGGER_NAME, EVENT_OBJECT_TABLE,
+               ACTION_TIMING, EVENT_MANIPULATION, DEFINER, ACTION_STATEMENT
+        FROM INFORMATION_SCHEMA.TRIGGERS
+        WHERE TRIGGER_SCHEMA = @databaseName
+        ORDER BY TRIGGER_NAME";
+
+    public override string? ReadTriggerCreateStatement(DbConnection connection, TriggerSchema trigger)
+    {
+        try
+        {
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = $"SHOW CREATE TRIGGER {QuoteName(trigger.SchemaName)}.{QuoteName(trigger.Name)}";
+            using DbDataReader reader = command.ExecuteReader();
+            if (!reader.Read()) return trigger.Statement;
+            int ordinal;
+            try { ordinal = reader.GetOrdinal("SQL Original Statement"); }
+            catch (IndexOutOfRangeException) { ordinal = 2; }
+            return reader.IsDBNull(ordinal) ? trigger.Statement : Convert.ToString(reader.GetValue(ordinal));
+        }
+        catch (DbException)
+        {
+            return trigger.Statement;
+        }
+    }
+
     public override bool IsUniqueIndexValue(object rawValue) => Convert.ToInt32(rawValue) == 0;
 }

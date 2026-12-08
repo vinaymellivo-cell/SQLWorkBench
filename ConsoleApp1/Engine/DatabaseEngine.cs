@@ -489,6 +489,368 @@ public sealed class DatabaseEngine
         return (statements, description, provider, connectionString, request.DatabaseName, table.TableName);
     }
 
+    public DatabaseObjectsResult GetDatabaseObjects(DatabaseObjectsRequest request)
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+
+            var items = new List<DatabaseObjectSummary>();
+            var executedSql = new List<string>();
+            using DbConnection connection = adapter.CreateConnection(connectionString, request.DatabaseName);
+            connection.Open();
+
+            if (provider == DatabaseProvider.MySql)
+            {
+                using (DbCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS,
+                               COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0),
+                               CREATE_TIME, UPDATE_TIME, ENGINE, TABLE_COMMENT
+                        FROM information_schema.TABLES
+                        WHERE TABLE_SCHEMA = @db
+                        ORDER BY TABLE_NAME";
+                    DbParameter p = cmd.CreateParameter();
+                    p.ParameterName = "@db";
+                    p.Value = request.DatabaseName;
+                    cmd.Parameters.Add(p);
+                    executedSql.Add(cmd.CommandText.Trim());
+
+                    using DbDataReader reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        string tableType = reader.IsDBNull(1) ? "BASE TABLE" : reader.GetString(1);
+                        bool isView = tableType.Contains("VIEW", StringComparison.OrdinalIgnoreCase);
+                        items.Add(new DatabaseObjectSummary
+                        {
+                            Name = reader.GetString(0),
+                            Type = isView ? "View" : "Table",
+                            Rows = isView || reader.IsDBNull(2) ? null : Convert.ToInt64(reader.GetValue(2)),
+                            SizeBytes = isView || reader.IsDBNull(3) ? null : Convert.ToInt64(reader.GetValue(3)),
+                            Created = reader.IsDBNull(4) ? null : Convert.ToDateTime(reader.GetValue(4)),
+                            Updated = reader.IsDBNull(5) ? null : Convert.ToDateTime(reader.GetValue(5)),
+                            Engine = reader.IsDBNull(6) ? null : reader.GetString(6),
+                            Comment = reader.IsDBNull(7) ? null : reader.GetString(7)
+                        });
+                    }
+                }
+
+                using (DbCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT ROUTINE_NAME, ROUTINE_TYPE, CREATED, LAST_ALTERED, ROUTINE_COMMENT
+                        FROM information_schema.ROUTINES
+                        WHERE ROUTINE_SCHEMA = @db
+                        ORDER BY ROUTINE_NAME";
+                    DbParameter p = cmd.CreateParameter();
+                    p.ParameterName = "@db";
+                    p.Value = request.DatabaseName;
+                    cmd.Parameters.Add(p);
+                    executedSql.Add(cmd.CommandText.Trim());
+
+                    using DbDataReader reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        string rType = reader.IsDBNull(1) ? "PROCEDURE" : reader.GetString(1);
+                        items.Add(new DatabaseObjectSummary
+                        {
+                            Name = reader.GetString(0),
+                            Type = string.Equals(rType, "FUNCTION", StringComparison.OrdinalIgnoreCase) ? "Function" : "Procedure",
+                            Created = reader.IsDBNull(2) ? null : Convert.ToDateTime(reader.GetValue(2)),
+                            Updated = reader.IsDBNull(3) ? null : Convert.ToDateTime(reader.GetValue(3)),
+                            Comment = reader.IsDBNull(4) ? null : reader.GetString(4)
+                        });
+                    }
+                }
+
+                using (DbCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT TRIGGER_NAME, CREATED, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION
+                        FROM information_schema.TRIGGERS
+                        WHERE TRIGGER_SCHEMA = @db
+                        ORDER BY TRIGGER_NAME";
+                    DbParameter p = cmd.CreateParameter();
+                    p.ParameterName = "@db";
+                    p.Value = request.DatabaseName;
+                    cmd.Parameters.Add(p);
+                    executedSql.Add(cmd.CommandText.Trim());
+
+                    using DbDataReader reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        string tbl = reader.IsDBNull(2) ? "" : reader.GetString(2);
+                        string timing = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                        string ev = reader.IsDBNull(4) ? "" : reader.GetString(4);
+                        items.Add(new DatabaseObjectSummary
+                        {
+                            Name = reader.GetString(0),
+                            Type = "Trigger",
+                            Created = reader.IsDBNull(1) ? null : Convert.ToDateTime(reader.GetValue(1)),
+                            Comment = $"{timing} {ev} ON {tbl}".Trim()
+                        });
+                    }
+                }
+            }
+            else if (provider == DatabaseProvider.SqlServer)
+            {
+                using DbCommand cmd = connection.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT s.name + '.' + o.name AS ObjectName,
+                           o.type,
+                           o.create_date,
+                           o.modify_date,
+                           p.row_count,
+                           p.size_bytes
+                    FROM sys.objects o
+                    JOIN sys.schemas s ON o.schema_id = s.schema_id
+                    OUTER APPLY (
+                        SELECT SUM(CASE WHEN idx.index_id IN (0, 1) THEN part.rows ELSE 0 END) AS row_count,
+                               SUM(au.total_pages) * 8192 AS size_bytes
+                        FROM sys.partitions part
+                        JOIN sys.indexes idx ON part.object_id = idx.object_id AND part.index_id = idx.index_id
+                        JOIN sys.allocation_units au ON part.partition_id = au.container_id
+                        WHERE part.object_id = o.object_id AND o.type = 'U'
+                    ) p
+                    WHERE o.is_ms_shipped = 0
+                      AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+                    ORDER BY s.name, o.name";
+                executedSql.Add(cmd.CommandText.Trim());
+
+                using DbDataReader reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    string code = reader.GetString(1).Trim();
+                    string typeLabel = code switch
+                    {
+                        "U" => "Table",
+                        "V" => "View",
+                        "P" => "Procedure",
+                        _ => "Function"
+                    };
+                    items.Add(new DatabaseObjectSummary
+                    {
+                        Name = reader.GetString(0),
+                        Type = typeLabel,
+                        Created = reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+                        Updated = reader.IsDBNull(3) ? null : reader.GetDateTime(3),
+                        Rows = code == "U" && !reader.IsDBNull(4) ? Convert.ToInt64(reader.GetValue(4)) : null,
+                        SizeBytes = code == "U" && !reader.IsDBNull(5) ? Convert.ToInt64(reader.GetValue(5)) : null
+                    });
+                }
+            }
+            else if (provider == DatabaseProvider.PostgreSql)
+            {
+                using (DbCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT n.nspname || '.' || c.relname,
+                               c.relkind::text,
+                               CASE WHEN c.relkind IN ('r','p') THEN GREATEST(c.reltuples::bigint, 0) ELSE NULL END,
+                               CASE WHEN c.relkind IN ('r','p','m') THEN pg_total_relation_size(c.oid) ELSE NULL END,
+                               obj_description(c.oid, 'pg_class')
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                          AND c.relkind IN ('r', 'p', 'v', 'm')
+                        ORDER BY 1";
+                    executedSql.Add(cmd.CommandText.Trim());
+                    using DbDataReader reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        string kind = reader.GetString(1);
+                        bool isView = kind is "v" or "m";
+                        items.Add(new DatabaseObjectSummary
+                        {
+                            Name = reader.GetString(0),
+                            Type = isView ? "View" : "Table",
+                            Rows = reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                            SizeBytes = reader.IsDBNull(3) ? null : reader.GetInt64(3),
+                            Comment = reader.IsDBNull(4) ? null : reader.GetString(4)
+                        });
+                    }
+                }
+
+                using (DbCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT n.nspname || '.' || p.proname,
+                               p.prokind::text,
+                               obj_description(p.oid, 'pg_proc')
+                        FROM pg_proc p
+                        JOIN pg_namespace n ON n.oid = p.pronamespace
+                        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+                        ORDER BY 1";
+                    executedSql.Add(cmd.CommandText.Trim());
+                    using DbDataReader reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        string kind = reader.GetString(1);
+                        items.Add(new DatabaseObjectSummary
+                        {
+                            Name = reader.GetString(0),
+                            Type = kind == "p" ? "Procedure" : "Function",
+                            Comment = reader.IsDBNull(2) ? null : reader.GetString(2)
+                        });
+                    }
+                }
+            }
+
+            items.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            return new DatabaseObjectsResult { Success = true, Objects = items, ExecutedSql = executedSql };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new DatabaseObjectsResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public TableStructureResult GetTableCreateScript(TableDetailsRequest request)
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+            TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName, forceReload: false);
+
+            using DbConnection connection = adapter.CreateConnection(connectionString, request.DatabaseName);
+            connection.Open();
+            string sql = TableDesignerSqlBuilder.BuildCreateTableScript(adapter, connection, request.DatabaseName, table);
+            return new TableStructureResult { Success = true, Sql = sql };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new TableStructureResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public TableStructureResult PreviewTableDesigner(TableStructureRequest request)
+    {
+        try
+        {
+            (List<string> statements, List<string> descriptions, _, _, _, _) = BuildTableDesignerPlan(request);
+            return new TableStructureResult
+            {
+                Success = true,
+                Sql = string.Join(Environment.NewLine, statements),
+                Changes = descriptions
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new TableStructureResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public TableStructureResult ApplyTableDesigner(TableStructureRequest request)
+    {
+        int appliedStatements = 0;
+        List<string> statements = [];
+        List<string> descriptions = [];
+        DatabaseProvider provider = default;
+        string connectionString = string.Empty;
+        string databaseName = string.Empty;
+        string tableName = string.Empty;
+        bool hasPlan = false;
+
+        try
+        {
+            if (!_config.AllowWriteOperations)
+            {
+                throw new InvalidOperationException("Table structure changes are disabled by configuration (AllowWriteOperations = false).");
+            }
+
+            (statements, descriptions, provider, connectionString, databaseName, tableName) = BuildTableDesignerPlan(request);
+            hasPlan = true;
+            if (statements.Count == 0)
+            {
+                return new TableStructureResult { Success = true, Applied = true, Changes = [] };
+            }
+
+            IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+            if (adapter.IsSystemDatabase(databaseName))
+            {
+                throw new InvalidOperationException($"Database '{databaseName}' is a system database and cannot be altered.");
+            }
+
+            using (DbConnection connection = adapter.CreateConnection(connectionString, databaseName))
+            {
+                connection.Open();
+                foreach (string statement in statements)
+                {
+                    using DbCommand command = connection.CreateCommand();
+                    command.CommandText = statement;
+                    command.ExecuteNonQuery();
+                    appliedStatements++;
+                }
+            }
+
+            string finalTableName = !string.IsNullOrWhiteSpace(request.NewTableName) ? request.NewTableName.Trim() : tableName;
+            _schemaCache.ClearCache(provider, databaseName, tableName);
+            _schemaCache.ClearCache(provider, databaseName, finalTableName);
+            TableSchema refreshed = _schemaReader.ReadTable(provider, connectionString, databaseName, finalTableName);
+            return new TableStructureResult
+            {
+                Success = true,
+                Applied = true,
+                Sql = string.Join(Environment.NewLine, statements),
+                AppliedStatements = appliedStatements,
+                Changes = descriptions,
+                Schema = refreshed
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            if (hasPlan && appliedStatements > 0)
+            {
+                _schemaCache.ClearCache(provider, databaseName, tableName);
+            }
+
+            return new TableStructureResult
+            {
+                Success = false,
+                Sql = statements.Count > 0 ? string.Join(Environment.NewLine, statements) : null,
+                AppliedStatements = appliedStatements,
+                Changes = descriptions,
+                Error = ex.Message
+            };
+        }
+    }
+
+    private (List<string> Statements, List<string> Descriptions, DatabaseProvider Provider, string ConnectionString, string DatabaseName, string TableName)
+        BuildTableDesignerPlan(TableStructureRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+
+        DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+        ValidateAllowedDatabase(request.DatabaseName);
+        string connectionString = _config.ResolveConnectionString(request.Connection);
+        IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+        TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName, forceReload: true);
+        if (!IsBaseTable(table))
+        {
+            throw new InvalidOperationException("Only base tables can be altered in the Table Designer.");
+        }
+
+        (List<string> statements, List<string> descriptions) = TableDesignerSqlBuilder.BuildDesignerPlan(adapter, request.DatabaseName, table, request);
+        return (statements, descriptions, provider, connectionString, request.DatabaseName, table.TableName);
+    }
+
     public DefinitionUpdateResult ApplyDefinition(DefinitionUpdateRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -503,9 +865,9 @@ public sealed class DatabaseEngine
             ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
             ArgumentException.ThrowIfNullOrWhiteSpace(request.ObjectName);
             ArgumentException.ThrowIfNullOrWhiteSpace(request.Sql);
-            if (request.ObjectType is not ("view" or "procedure" or "function"))
+            if (request.ObjectType is not ("view" or "procedure" or "function" or "trigger"))
             {
-                throw new ArgumentException("ObjectType must be view, procedure, or function.", nameof(request.ObjectType));
+                throw new ArgumentException("ObjectType must be view, procedure, function, or trigger.", nameof(request.ObjectType));
             }
             if (request.Sql.Length > 100_000)
             {
@@ -514,7 +876,7 @@ public sealed class DatabaseEngine
 
             if (!StartsWithDefinitionDdl(request.Sql, request.ObjectType))
             {
-                throw new ArgumentException("Enter a CREATE or ALTER statement. DROP is also allowed only for the selected object type (VIEW, PROCEDURE, or FUNCTION).", nameof(request.Sql));
+                throw new ArgumentException("Enter a CREATE or ALTER statement. DROP is also allowed only for the selected object type (VIEW, PROCEDURE, FUNCTION, or TRIGGER).", nameof(request.Sql));
             }
 
             DatabaseProvider provider = _config.ResolveProvider(request.Connection);
@@ -533,15 +895,26 @@ public sealed class DatabaseEngine
                 if (statement.StartsWith("DROP ", StringComparison.OrdinalIgnoreCase))
                 {
                     int separator = statement.IndexOf(';');
-                    if (separator < 0 || !StartsWithCreateOrAlter(statement[(separator + 1)..]))
+                    string remainder = separator >= 0 ? statement[(separator + 1)..].Trim() : string.Empty;
+                    if (string.IsNullOrWhiteSpace(remainder))
                     {
-                        throw new ArgumentException("A DROP definition must be followed by a CREATE or ALTER statement.", nameof(request.Sql));
+                        if (request.ObjectType != "trigger")
+                        {
+                            throw new ArgumentException("A DROP definition must be followed by a CREATE or ALTER statement.", nameof(request.Sql));
+                        }
+                        ExecuteDefinitionStatement(connection, statement);
                     }
+                    else
+                    {
+                        if (!StartsWithCreateOrAlter(remainder))
+                        {
+                            throw new ArgumentException("A DROP definition must be followed by a CREATE or ALTER statement.", nameof(request.Sql));
+                        }
 
-                    ExecuteDefinitionStatement(connection, statement[..(separator + 1)]);
-                    droppedBeforeCreate = true;
-                    statement = statement[(separator + 1)..].Trim();
-                    ExecuteDefinitionStatement(connection, statement);
+                        ExecuteDefinitionStatement(connection, statement[..(separator + 1)]);
+                        droppedBeforeCreate = true;
+                        ExecuteDefinitionStatement(connection, remainder);
+                    }
                 }
                 else
                 {
@@ -583,6 +956,7 @@ public sealed class DatabaseEngine
             "view" => "VIEW",
             "procedure" => "PROCEDURE",
             "function" => "FUNCTION",
+            "trigger" => "TRIGGER",
             _ => string.Empty
         };
         return string.Equals(tokens[1], expectedObjectType, StringComparison.OrdinalIgnoreCase);
@@ -810,6 +1184,7 @@ public sealed class DatabaseEngine
                 request.DatabaseName,
                 request.TableName,
                 table.Columns.Select(column => column.ColumnName).ToArray(),
+                filters: request.Filters,
                 orderBy: primaryKey.Select(column => new OrderByClause { Column = column.ColumnName }).ToArray(),
                 limit: request.Limit,
                 offset: request.Offset);
@@ -1082,6 +1457,251 @@ public sealed class DatabaseEngine
     private static bool IsWriteOperation(EngineOperation operation) =>
         operation is EngineOperation.Insert or EngineOperation.Update or EngineOperation.Delete;
 
+    public FkLookupResult LookupForeignKey(FkLookupRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.DatabaseName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.TableName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.KeyColumn);
+
+            DatabaseProvider provider = _config.ResolveProvider(request.Connection);
+            ValidateAllowedDatabase(request.DatabaseName);
+            string connectionString = _config.ResolveConnectionString(request.Connection);
+            TableSchema table = _schemaCache.GetTable(provider, connectionString, request.DatabaseName, request.TableName);
+
+            ColumnSchema keyCol = table.Columns.FirstOrDefault(
+                c => string.Equals(c.ColumnName, request.KeyColumn, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"Column '{request.KeyColumn}' was not found on table '{table.TableName}'.");
+
+            List<string> displayColumns = SelectFkDisplayColumns(table, keyCol.ColumnName);
+
+            if (!string.IsNullOrEmpty(request.KeyValue))
+            {
+                DatabaseOperationResult peekResult = _tableDataService.ReadRows(
+                    provider,
+                    connectionString,
+                    request.DatabaseName,
+                    table.TableName,
+                    table.Columns.Select(c => c.ColumnName).ToArray(),
+                    filters: [new QueryFilter { Column = keyCol.ColumnName, Operator = FilterOperator.Eq, Value = request.KeyValue }],
+                    limit: 1);
+
+                List<Dictionary<string, object?>> peekRows = peekResult.Rows ?? [];
+                NormalizeNumericColumns(peekRows, table.Columns);
+                FkLookupItem? peekItem = peekRows.Count > 0
+                    ? ToFkLookupItem(peekRows[0], keyCol.ColumnName, displayColumns)
+                    : null;
+
+                return new FkLookupResult
+                {
+                    Success = true,
+                    TableName = table.TableName,
+                    KeyColumn = keyCol.ColumnName,
+                    DisplayColumns = displayColumns,
+                    PeekRow = peekItem
+                };
+            }
+
+            int limit = Math.Clamp(request.Limit <= 0 ? 25 : request.Limit, 1, 50);
+            string[] selectCols = new[] { keyCol.ColumnName }.Concat(displayColumns).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            List<Dictionary<string, object?>> rows;
+
+            if (string.IsNullOrWhiteSpace(request.Search))
+            {
+                DatabaseOperationResult listResult = _tableDataService.ReadRows(
+                    provider,
+                    connectionString,
+                    request.DatabaseName,
+                    table.TableName,
+                    selectCols,
+                    orderBy: [new OrderByClause { Column = keyCol.ColumnName }],
+                    limit: limit);
+                rows = listResult.Rows ?? [];
+            }
+            else
+            {
+                IDatabaseAdapter adapter = DatabaseAdapterFactory.GetAdapter(provider);
+                rows = QueryFkSearchRows(
+                    adapter,
+                    provider,
+                    connectionString,
+                    request.DatabaseName,
+                    table.TableName,
+                    keyCol.ColumnName,
+                    selectCols,
+                    displayColumns,
+                    request.Search.Trim(),
+                    limit);
+            }
+
+            NormalizeNumericColumns(rows, table.Columns);
+
+            return new FkLookupResult
+            {
+                Success = true,
+                TableName = table.TableName,
+                KeyColumn = keyCol.ColumnName,
+                DisplayColumns = displayColumns,
+                Items = rows.Select(r => ToFkLookupItem(r, keyCol.ColumnName, displayColumns)).ToList()
+            };
+        }
+        catch (Exception ex) when (IsExpectedExecutionException(ex))
+        {
+            return new FkLookupResult
+            {
+                Success = false,
+                ErrorMessage = ex.Message,
+                TableName = request.TableName ?? string.Empty,
+                KeyColumn = request.KeyColumn ?? string.Empty
+            };
+        }
+    }
+
+    private static List<string> SelectFkDisplayColumns(TableSchema table, string keyColumnName)
+    {
+        string[] preferredTokens = ["name", "title", "label", "code", "email", "slug", "description"];
+        var nonKey = table.Columns
+            .Where(c => !string.Equals(c.ColumnName, keyColumnName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var selected = new List<string>();
+        foreach (ColumnSchema col in nonKey)
+        {
+            if (preferredTokens.Any(tok => col.ColumnName.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+            {
+                selected.Add(col.ColumnName);
+                if (selected.Count >= 3) return selected;
+            }
+        }
+
+        foreach (ColumnSchema col in nonKey)
+        {
+            if (selected.Contains(col.ColumnName, StringComparer.OrdinalIgnoreCase)) continue;
+            string type = (col.DataType.Length > 0 ? col.DataType : col.ColumnType).ToLowerInvariant();
+            if (type.Contains("char") || type.Contains("text") || type.Contains("string"))
+            {
+                selected.Add(col.ColumnName);
+                if (selected.Count >= 3) return selected;
+            }
+        }
+
+        return selected;
+    }
+
+    private static void NormalizeNumericColumns(List<Dictionary<string, object?>> rows, IReadOnlyList<ColumnSchema> columns)
+    {
+        List<ColumnSchema> numericCols = columns.Where(IsNumericColumn).ToList();
+        foreach (Dictionary<string, object?> row in rows)
+        {
+            foreach (ColumnSchema column in numericCols)
+            {
+                if (row.TryGetValue(column.ColumnName, out object? value) && value is not null)
+                {
+                    row[column.ColumnName] = Convert.ToString(value, CultureInfo.InvariantCulture);
+                }
+            }
+        }
+    }
+
+    private static FkLookupItem ToFkLookupItem(
+        Dictionary<string, object?> row,
+        string keyColumnName,
+        IReadOnlyList<string> displayColumns)
+    {
+        string keyVal = row.TryGetValue(keyColumnName, out object? kv) && kv is not null
+            ? Convert.ToString(kv, CultureInfo.InvariantCulture) ?? string.Empty
+            : string.Empty;
+
+        var labelParts = new List<string>();
+        foreach (string col in displayColumns)
+        {
+            if (row.TryGetValue(col, out object? dv) && dv is not null)
+            {
+                string text = Convert.ToString(dv, CultureInfo.InvariantCulture) ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    labelParts.Add(text);
+                }
+            }
+        }
+
+        return new FkLookupItem
+        {
+            KeyValue = keyVal,
+            DisplayLabel = labelParts.Count > 0 ? string.Join(" ", labelParts) : keyVal,
+            Row = row
+        };
+    }
+
+    private static List<Dictionary<string, object?>> QueryFkSearchRows(
+        IDatabaseAdapter adapter,
+        DatabaseProvider provider,
+        string connectionString,
+        string databaseName,
+        string tableName,
+        string keyColumnName,
+        string[] selectColumns,
+        IReadOnlyList<string> displayColumns,
+        string search,
+        int limit)
+    {
+        string castType = provider switch
+        {
+            DatabaseProvider.PostgreSql => "TEXT",
+            DatabaseProvider.SqlServer => "NVARCHAR(255)",
+            _ => "CHAR"
+        };
+        string likeOp = provider == DatabaseProvider.PostgreSql ? "ILIKE" : "LIKE";
+
+        var searchCols = new[] { keyColumnName }.Concat(displayColumns).Distinct(StringComparer.OrdinalIgnoreCase);
+        string whereClause = string.Join(" OR ", searchCols.Select(
+            c => $"CAST({adapter.QuoteName(c)} AS {castType}) {likeOp} @search"));
+
+        var sql = new System.Text.StringBuilder("SELECT ");
+        sql.Append(string.Join(", ", selectColumns.Select(adapter.QuoteName)))
+            .Append(" FROM ")
+            .Append(adapter.QuoteTableName(tableName))
+            .Append(" WHERE (")
+            .Append(whereClause)
+            .Append(") ORDER BY ")
+            .Append(adapter.QuoteName(keyColumnName));
+
+        var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["search"] = $"%{search}%"
+        };
+        adapter.AddRowLimitSql(sql, parameters, limit, offset: null, hasOrderBy: true);
+
+        using DbConnection connection = adapter.CreateConnection(connectionString, databaseName);
+        connection.Open();
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = sql.ToString();
+        foreach (KeyValuePair<string, object?> param in parameters)
+        {
+            DbParameter dbParam = command.CreateParameter();
+            dbParam.ParameterName = $"@{param.Key}";
+            dbParam.Value = param.Value ?? DBNull.Value;
+            command.Parameters.Add(dbParam);
+        }
+
+        var rows = new List<Dictionary<string, object?>>();
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            }
+            rows.Add(row);
+        }
+
+        return rows;
+    }
+
     private static bool IsExpectedExecutionException(Exception ex) =>
         ex is ArgumentException
             or InvalidOperationException
@@ -1097,4 +1717,30 @@ public sealed class DatabaseEngine
         DatabaseProvider Provider,
         string ConnectionString,
         string? DatabaseName);
+}
+
+public sealed class DatabaseObjectsRequest
+{
+    public string? Connection { get; set; }
+    public string DatabaseName { get; set; } = string.Empty;
+}
+
+public sealed class DatabaseObjectSummary
+{
+    public string Name { get; set; } = string.Empty;
+    public string Type { get; set; } = "Table";
+    public long? Rows { get; set; }
+    public long? SizeBytes { get; set; }
+    public DateTime? Created { get; set; }
+    public DateTime? Updated { get; set; }
+    public string? Engine { get; set; }
+    public string? Comment { get; set; }
+}
+
+public sealed class DatabaseObjectsResult
+{
+    public bool Success { get; set; }
+    public List<DatabaseObjectSummary> Objects { get; set; } = [];
+    public List<string> ExecutedSql { get; set; } = [];
+    public string? Error { get; set; }
 }

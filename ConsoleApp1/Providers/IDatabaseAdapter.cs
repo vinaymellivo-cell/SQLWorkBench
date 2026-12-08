@@ -73,5 +73,9 @@ public interface IDatabaseAdapter
 
     string GetListRoutineParametersSql();
 
+    string GetListTriggersSql();
+
+    string? ReadTriggerCreateStatement(DbConnection connection, TriggerSchema trigger);
+
     bool IsUniqueIndexValue(object rawValue);
 }

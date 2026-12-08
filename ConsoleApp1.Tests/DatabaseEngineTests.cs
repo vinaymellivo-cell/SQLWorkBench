@@ -201,4 +201,71 @@ public sealed class DatabaseEngineTests
         Assert.False(results[0].Success);
         Assert.Contains("same provider, connection, and database", results[0].Error);
     }
+
+    [Fact]
+    public void GetTableRows_RejectsUnknownFilterColumn()
+    {
+        var engine = new DatabaseEngine(
+            CreateConfig(allowWrites: false),
+            schemaCache: new FakeSchemaCache(CreateSampleTable()));
+
+        EngineResult result = engine.GetTableRows(new TableRowsRequest
+        {
+            Connection = "mysql_conn",
+            DatabaseName = "appdb",
+            TableName = "users",
+            Filters = [new QueryFilter { Column = "nonexistent_col", Operator = FilterOperator.Eq, Value = "1" }]
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("nonexistent_col", result.Error);
+    }
+
+    [Fact]
+    public void LookupForeignKey_ReturnsErrorWhenKeyColumnNotFound()
+    {
+        var engine = new DatabaseEngine(
+            CreateConfig(allowWrites: false),
+            schemaCache: new FakeSchemaCache(CreateSampleTable()));
+
+        FkLookupResult result = engine.LookupForeignKey(new FkLookupRequest
+        {
+            Connection = "mysql_conn",
+            DatabaseName = "appdb",
+            TableName = "users",
+            KeyColumn = "missing_id",
+            KeyValue = "1"
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("missing_id", result.ErrorMessage);
+    }
+
+    [Fact]
+    public void ApplyDefinition_RejectsInvalidTriggerStatement()
+    {
+        var engine = new DatabaseEngine(
+            CreateConfig(allowWrites: true),
+            schemaCache: new FakeSchemaCache(CreateSampleTable()));
+
+        DefinitionUpdateResult result = engine.ApplyDefinition(new DefinitionUpdateRequest
+        {
+            Connection = "mysql_conn",
+            DatabaseName = "appdb",
+            ObjectType = "trigger",
+            ObjectName = "ins_users",
+            Sql = "SELECT 1;"
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("TRIGGER", result.Error);
+    }
+
+    [Fact]
+    public void Adapters_ProvideTriggerListQueries()
+    {
+        Assert.Contains("TRIGGERS", new MySqlAdapter().GetListTriggersSql(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("triggers", new PostgreSqlAdapter().GetListTriggersSql(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("sys.triggers", new SqlServerAdapter().GetListTriggersSql(), StringComparison.OrdinalIgnoreCase);
+    }
 }

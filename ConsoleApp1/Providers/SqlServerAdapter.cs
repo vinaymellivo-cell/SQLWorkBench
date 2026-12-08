@@ -236,4 +236,24 @@ internal sealed class SqlServerAdapter : DatabaseAdapterBase
         JOIN sys.parameters p ON p.object_id = o.object_id AND p.parameter_id > 0
         WHERE o.type IN ('P', 'FN', 'IF', 'TF', 'FS', 'FT')
         ORDER BY s.name, o.name, p.parameter_id";
+
+    public override string GetListTriggersSql() => @"
+        SELECT s.name, tr.name, tbl.name,
+               CASE WHEN tr.is_instead_of_trigger = 1 THEN 'INSTEAD OF' ELSE 'AFTER' END,
+               COALESCE(
+                   STUFF((
+                       SELECT ', ' + te.type_desc
+                       FROM sys.trigger_events te
+                       WHERE te.object_id = tr.object_id
+                       FOR XML PATH('')
+                   ), 1, 2, ''),
+                   'INSERT'
+               ),
+               NULL,
+               OBJECT_DEFINITION(tr.object_id)
+        FROM sys.triggers tr
+        JOIN sys.tables tbl ON tbl.object_id = tr.parent_id
+        JOIN sys.schemas s ON s.schema_id = tbl.schema_id
+        WHERE tr.is_ms_shipped = 0
+        ORDER BY s.name, tr.name";
 }
