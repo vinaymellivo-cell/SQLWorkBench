@@ -21,8 +21,21 @@ public sealed class EngineConfig
     public string RegisterRuntimeConnection(DatabaseProvider provider, string connectionString, ConnectionInput input)
     {
         RemoveExpiredRuntimeConnections();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach (KeyValuePair<string, RuntimeDatabaseConnection> entry in _runtimeConnections)
+        {
+            if (entry.Value.ExpiresUtc > now &&
+                entry.Value.Provider == provider &&
+                string.Equals(entry.Value.ConnectionString, connectionString, StringComparison.OrdinalIgnoreCase))
+            {
+                _runtimeConnections[entry.Key] = new RuntimeDatabaseConnection(
+                    provider, connectionString, input.Copy(), now.AddMinutes(30));
+                return entry.Key;
+            }
+        }
+
         string id = "session-" + Guid.NewGuid().ToString("N");
-        _runtimeConnections[id] = new RuntimeDatabaseConnection(provider, connectionString, input.Copy(), DateTimeOffset.UtcNow.AddMinutes(30));
+        _runtimeConnections[id] = new RuntimeDatabaseConnection(provider, connectionString, input.Copy(), now.AddMinutes(30));
         return id;
     }
 

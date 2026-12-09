@@ -17,7 +17,7 @@ var SqlEditorBundle = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // ConsoleApp1/ConsoleApp1/client/src/sql-editor.js
+  // src/sql-editor.js
   var sql_editor_exports = {};
   __export(sql_editor_exports, {
     create: () => create,
@@ -25,11 +25,12 @@ var SqlEditorBundle = (() => {
     getSelectedText: () => getSelectedText,
     getValue: () => getValue,
     refresh: () => refresh,
+    setTheme: () => setTheme,
     setValue: () => setValue,
     update: () => update
   });
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@marijn/find-cluster-break/src/index.js
+  // node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
   var rangeTo = [];
   (() => {
@@ -103,7 +104,7 @@ var SqlEditorBundle = (() => {
     return code < 65536 ? 1 : 2;
   }
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/state/dist/index.js
+  // node_modules/@codemirror/state/dist/index.js
   var Text = class _Text {
     /**
     Get the line description around the given position.
@@ -3515,7 +3516,7 @@ var SqlEditorBundle = (() => {
     return strict === true ? -1 : string2.length;
   }
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/style-mod/src/style-mod.js
+  // node_modules/style-mod/src/style-mod.js
   var C = "\u037C";
   var COUNT = typeof Symbol == "undefined" ? "__" + C : Symbol.for(C);
   var SET = typeof Symbol == "undefined" ? "__styleSet" + Math.floor(Math.random() * 1e8) : Symbol("styleSet");
@@ -3673,7 +3674,7 @@ var SqlEditorBundle = (() => {
     }
   };
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/w3c-keyname/index.js
+  // node_modules/w3c-keyname/index.js
   var base = {
     8: "Backspace",
     9: "Tab",
@@ -3779,7 +3780,7 @@ var SqlEditorBundle = (() => {
     return name2;
   }
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/view/dist/index.js
+  // node_modules/@codemirror/view/dist/index.js
   var nav = typeof navigator != "undefined" ? navigator : { userAgent: "", vendor: "", platform: "" };
   var doc = typeof document != "undefined" ? document : { documentElement: { style: {} } };
   var ie_edge = /* @__PURE__ */ /Edge\/(\d+)/.exec(nav.userAgent);
@@ -13338,7 +13339,7 @@ var SqlEditorBundle = (() => {
   GutterMarker.prototype.startSide = GutterMarker.prototype.endSide = -1;
   GutterMarker.prototype.point = true;
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@lezer/common/dist/index.js
+  // node_modules/@lezer/common/dist/index.js
   var DefaultBufferLength = 1024;
   var nextPropID = 0;
   var Range2 = class {
@@ -14977,7 +14978,7 @@ var SqlEditorBundle = (() => {
   };
   var stoppedInner = new NodeProp({ perNode: true });
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@lezer/highlight/dist/index.js
+  // node_modules/@lezer/highlight/dist/index.js
   var nextTagID = 0;
   var Tag = class _Tag {
     /**
@@ -15701,7 +15702,7 @@ var SqlEditorBundle = (() => {
     { tag: tags.punctuation, class: "tok-punctuation" }
   ]);
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/language/dist/index.js
+  // node_modules/@codemirror/language/dist/index.js
   var _a;
   var languageDataProp = /* @__PURE__ */ new NodeProp();
   function defineLanguageFacet(baseData) {
@@ -16832,7 +16833,7 @@ var SqlEditorBundle = (() => {
     auto: /* @__PURE__ */ Decoration.mark({ class: "cm-iso", inclusive: true, attributes: { dir: "auto" }, bidiIsolate: null })
   };
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/commands/dist/index.js
+  // node_modules/@codemirror/commands/dist/index.js
   var toggleComment = (target) => {
     let { state } = target, line = state.doc.lineAt(state.selection.main.from), config = getConfig(target.state, line.from);
     return config.line ? toggleLineComment(target) : config.block ? toggleBlockCommentByLine(target) : false;
@@ -17927,7 +17928,7 @@ var SqlEditorBundle = (() => {
   ].concat(standardKeymap);
   var indentWithTab = { key: "Tab", run: indentMore, shift: indentLess };
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/autocomplete/dist/index.js
+  // node_modules/@codemirror/autocomplete/dist/index.js
   var CompletionContext = class {
     /**
     Create a new completion context. (Mostly useful for testing
@@ -19301,7 +19302,7 @@ var SqlEditorBundle = (() => {
   ];
   var completionKeymapExt = /* @__PURE__ */ Prec.highest(/* @__PURE__ */ keymap.computeN([completionConfig], (state) => state.facet(completionConfig).defaultKeymap ? [completionKeymap] : []));
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/codemirror/dist/index.js
+  // node_modules/codemirror/dist/index.js
   var minimalSetup = /* @__PURE__ */ (() => [
     highlightSpecialChars(),
     history(),
@@ -19313,7 +19314,7 @@ var SqlEditorBundle = (() => {
     ])
   ])();
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@lezer/lr/dist/index.js
+  // node_modules/@lezer/lr/dist/index.js
   var Stack = class _Stack {
     /**
     @internal
@@ -21077,7 +21078,7 @@ var SqlEditorBundle = (() => {
     return spec.get;
   }
 
-  // ConsoleApp1/ConsoleApp1/client/node_modules/@codemirror/lang-sql/dist/index.js
+  // node_modules/@codemirror/lang-sql/dist/index.js
   var whitespace = 36;
   var LineComment = 1;
   var BlockComment = 2;
@@ -21792,10 +21793,40 @@ var SqlEditorBundle = (() => {
     plsqlQuotingMechanism: true
   });
 
-  // ConsoleApp1/ConsoleApp1/client/src/sql-editor.js
+  // src/sql-editor.js
   var views = /* @__PURE__ */ new WeakMap();
+  var activeViews = /* @__PURE__ */ new Set();
   var sqlLanguage = new Compartment();
+  var themeCompartment = new Compartment();
   var databaseColumnCache = /* @__PURE__ */ new WeakMap();
+  var darkEditorTheme = EditorView.theme({
+    "&": { backgroundColor: "#0f172a", color: "#e2e8f0" },
+    ".cm-content": { caretColor: "#60a5fa" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#60a5fa" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+      backgroundColor: "rgba(59, 130, 246, 0.35)"
+    },
+    ".cm-gutters": { backgroundColor: "#162032", color: "#94a3b8", borderRight: "1px solid #334155" },
+    ".cm-activeLine": { backgroundColor: "rgba(148, 163, 184, 0.08)" },
+    ".cm-tooltip": { backgroundColor: "#1e293b", color: "#e2e8f0", border: "1px solid #334155" },
+    ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "#2563eb", color: "#ffffff" },
+    ".cm-completionDetail": { color: "#94a3b8" }
+  }, { dark: true });
+  var darkHighlightStyle = HighlightStyle.define([
+    { tag: tags.keyword, color: "#60a5fa", fontWeight: "600" },
+    { tag: tags.string, color: "#34d399" },
+    { tag: tags.number, color: "#fbbf24" },
+    { tag: tags.comment, color: "#64748b", fontStyle: "italic" },
+    { tag: [tags.operator, tags.punctuation], color: "#94a3b8" },
+    { tag: [tags.typeName, tags.standard(tags.name)], color: "#c084fc" },
+    { tag: [tags.propertyName, tags.variableName, tags.name], color: "#e2e8f0" }
+  ]);
+  function isDarkModeActive() {
+    return typeof document !== "undefined" && document.documentElement?.dataset?.theme === "dark";
+  }
+  function buildThemeExtension(isDark) {
+    return isDark ? [darkEditorTheme, syntaxHighlighting(darkHighlightStyle)] : [];
+  }
   var SQL_CLAUSE_STOP_WORDS = /* @__PURE__ */ new Set([
     "WHERE",
     "ON",
@@ -22047,6 +22078,7 @@ var SqlEditorBundle = (() => {
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": "SQL statement" }),
         sqlLanguage.of(sql({ dialect: MySQL })),
+        themeCompartment.of(buildThemeExtension(isDarkModeActive())),
         autocompletion({ override: [
           (context) => {
             const current = getContext();
@@ -22085,6 +22117,7 @@ var SqlEditorBundle = (() => {
       ]
     });
     views.set(host, sqlEditor);
+    activeViews.add(sqlEditor);
     update(host, getContext);
     return sqlEditor;
   }
@@ -22124,8 +22157,16 @@ var SqlEditorBundle = (() => {
     const view = views.get(host);
     if (view) requestAnimationFrame(() => view.requestMeasure());
   }
+  function setTheme(isDark) {
+    const ext = buildThemeExtension(Boolean(isDark));
+    for (const view of activeViews) {
+      view.dispatch({ effects: themeCompartment.reconfigure(ext) });
+    }
+  }
   function destroy(host) {
-    views.get(host)?.destroy();
+    const view = views.get(host);
+    if (view) activeViews.delete(view);
+    view?.destroy();
     views.delete(host);
   }
   return __toCommonJS(sql_editor_exports);

@@ -1,13 +1,49 @@
 import { EditorView, minimalSetup } from "codemirror";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { indentWithTab } from "@codemirror/commands";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { sql, schemaCompletionSource, keywordCompletionSource, MySQL, PostgreSQL, MSSQL, SQLDialect } from "@codemirror/lang-sql";
 import { Compartment } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
 
 const views = new WeakMap();
+const activeViews = new Set();
 const sqlLanguage = new Compartment();
+const themeCompartment = new Compartment();
 const databaseColumnCache = new WeakMap();
+
+const darkEditorTheme = EditorView.theme({
+  "&": { backgroundColor: "#0f172a", color: "#e2e8f0" },
+  ".cm-content": { caretColor: "#60a5fa" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#60a5fa" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+    backgroundColor: "rgba(59, 130, 246, 0.35)"
+  },
+  ".cm-gutters": { backgroundColor: "#162032", color: "#94a3b8", borderRight: "1px solid #334155" },
+  ".cm-activeLine": { backgroundColor: "rgba(148, 163, 184, 0.08)" },
+  ".cm-tooltip": { backgroundColor: "#1e293b", color: "#e2e8f0", border: "1px solid #334155" },
+  ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "#2563eb", color: "#ffffff" },
+  ".cm-completionDetail": { color: "#94a3b8" }
+}, { dark: true });
+
+const darkHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: "#60a5fa", fontWeight: "600" },
+  { tag: tags.string, color: "#34d399" },
+  { tag: tags.number, color: "#fbbf24" },
+  { tag: tags.comment, color: "#64748b", fontStyle: "italic" },
+  { tag: [tags.operator, tags.punctuation], color: "#94a3b8" },
+  { tag: [tags.typeName, tags.standard(tags.name)], color: "#c084fc" },
+  { tag: [tags.propertyName, tags.variableName, tags.name], color: "#e2e8f0" }
+]);
+
+function isDarkModeActive() {
+  return typeof document !== "undefined" && document.documentElement?.dataset?.theme === "dark";
+}
+
+function buildThemeExtension(isDark) {
+  return isDark ? [darkEditorTheme, syntaxHighlighting(darkHighlightStyle)] : [];
+}
 
 const SQL_CLAUSE_STOP_WORDS = new Set([
   "WHERE", "ON", "GROUP", "ORDER", "HAVING", "LIMIT", "OFFSET", "FETCH",
@@ -110,6 +146,9 @@ function extractFromTables(statementSql) {
   const regex = /\b(?:FROM|JOIN)\s+((?:[`"\[]?[\w$]+[`"\]]?\.)?[`"\[]?[\w$]+[`"\]]?)(?:\s+(?:AS\s+)?([`"\[]?[\w$]+[`"\]]?))?/gi;
   let match;
   while ((match = regex.exec(masked)) !== null) {
+
+
+
     const rawTable = match[1].split(".").map(stripIdentifierQuotes).join(".");
     const rawAlias = match[2] ? stripIdentifierQuotes(match[2]) : "";
     const alias = rawAlias && !SQL_CLAUSE_STOP_WORDS.has(rawAlias.toUpperCase()) ? rawAlias : "";
@@ -250,46 +289,52 @@ export function create(host, initialValue, getContext) {
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": "SQL statement" }),
       sqlLanguage.of(sql({ dialect: MySQL })),
-      autocompletion({ override: [
-        (context) => {
-          const current = getContext();
-          return current ? keywordCompletionSource(dialectFor(current.provider))(context) : null;
-        },
-        statementColumnCompletionSource(getContext),
-        (context) => {
-          const current = getContext();
-          return current?.database
-            ? schemaCompletionSource({
+      themeCompartment.of(buildThemeExtension(isDarkModeActive())),
+      autocompletion({
+        override: [
+          (context) => {
+            const current = getContext();
+            return current ? keywordCompletionSource(dialectFor(current.provider))(context) : null;
+          },
+          statementColumnCompletionSource(getContext),
+          (context) => {
+            const current = getContext();
+            return current?.database
+              ? schemaCompletionSource({
                 dialect: dialectFor(current.provider),
                 schema: schemaFor(current.database),
                 defaultSchema: defaultSchemaFor(current.provider, current.database)
               })(context)
-            : null;
-        },
-        routineCompletionSource(() => getContext()?.database)
-      ] }),
+              : null;
+          },
+          routineCompletionSource(() => getContext()?.database)
+        ]
+      }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           host.dispatchEvent(new CustomEvent("sql-doc-changed", { bubbles: true }));
         }
       }),
-      EditorView.domEventHandlers({ keydown: (event, view) => {
-        if ((event.key === "Enter" && (event.ctrlKey || event.metaKey)) || event.key === "F9") {
-          event.preventDefault();
-          host.dispatchEvent(new CustomEvent("sql-execute-shortcut", { bubbles: true }));
-          return true;
+      EditorView.domEventHandlers({
+        keydown: (event, view) => {
+          if ((event.key === "Enter" && (event.ctrlKey || event.metaKey)) || event.key === "F9") {
+            event.preventDefault();
+            host.dispatchEvent(new CustomEvent("sql-execute-shortcut", { bubbles: true }));
+            return true;
+          }
+          if (event.key === "Tab" && !event.shiftKey) {
+            event.preventDefault();
+            view.dispatch(view.state.replaceSelection("\t"));
+            return true;
+          }
+          return false;
         }
-        if (event.key === "Tab" && !event.shiftKey) {
-          event.preventDefault();
-          view.dispatch(view.state.replaceSelection("\t"));
-          return true;
-        }
-        return false;
-      } }),
+      }),
       keymap.of([...completionKeymap, indentWithTab])
     ]
   });
   views.set(host, sqlEditor);
+  activeViews.add(sqlEditor);
   update(host, getContext);
   return sqlEditor;
 }
@@ -340,7 +385,16 @@ export function refresh(host) {
   if (view) requestAnimationFrame(() => view.requestMeasure());
 }
 
+export function setTheme(isDark) {
+  const ext = buildThemeExtension(Boolean(isDark));
+  for (const view of activeViews) {
+    view.dispatch({ effects: themeCompartment.reconfigure(ext) });
+  }
+}
+
 export function destroy(host) {
-  views.get(host)?.destroy();
+  const view = views.get(host);
+  if (view) activeViews.delete(view);
+  view?.destroy();
   views.delete(host);
 }

@@ -213,7 +213,7 @@ internal static class TableDesignerSqlBuilder
             baseType = $"{baseType}({col.LengthOrSet.Trim()})";
         }
 
-        if (provider == DatabaseProvider.MySql)
+        if (provider == DatabaseProvider.MySql && IsNumericType(col.ColumnType))
         {
             if (col.IsUnsigned && !baseType.Contains("unsigned", StringComparison.OrdinalIgnoreCase))
             {
@@ -226,6 +226,13 @@ internal static class TableDesignerSqlBuilder
         }
 
         return baseType;
+    }
+
+    private static bool IsNumericType(string columnType)
+    {
+        string token = columnType.Trim().Split('(', ' ')[0].ToLowerInvariant();
+        return token is "tinyint" or "smallint" or "mediumint" or "int" or "integer" or "bigint"
+            or "decimal" or "numeric" or "float" or "double" or "real" or "bit" or "serial" or "bigserial";
     }
 
     private static string BuildColumnDefinitionSql(IDatabaseAdapter adapter, TableColumnDefinitionRequest col)
