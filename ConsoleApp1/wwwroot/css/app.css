@@ -1960,6 +1960,15 @@
       grid-column: 1 / -1;
     }
 
+    #base-table {
+      width: min(100%, 360px);
+    }
+
+    #select-columns {
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 8px 16px;
+    }
+
     @media (max-width: 900px) {
       .builder-row {
         grid-template-columns: repeat(2, minmax(0, 1fr));
